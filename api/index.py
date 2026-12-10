@@ -328,8 +328,9 @@ def dashboard(db):
         "FROM transaksi t LEFT JOIN md_pelanggan p ON p.kode=t.kodepelanggan "
         "ORDER BY t.tgltrans DESC, t.notrans DESC LIMIT 10")
     return {
-        "trans_hari_ini": satu("SELECT COUNT(*) n FROM transaksi WHERE tgltrans=?", (today,)),
-        "omzet_hari_ini": satu("SELECT COALESCE(SUM(total),0) s FROM transaksi WHERE tgltrans=?", (today,), alt="s"),
+        # Dashboard: omzet hanya penjualan (JUAL), bukan order.
+        "trans_hari_ini": satu("SELECT COUNT(*) n FROM transaksi WHERE tgltrans=? AND jns='JUAL'", (today,)),
+        "omzet_hari_ini": satu("SELECT COALESCE(SUM(total),0) s FROM transaksi WHERE tgltrans=? AND jns='JUAL'", (today,), alt="s"),
         "total_barang": satu("SELECT COUNT(*) n FROM md_barang"),
         "total_pelanggan": satu("SELECT COUNT(*) n FROM md_pelanggan"),
         "piutang": satu("SELECT COALESCE(SUM(sisa),0) s FROM tr_kartu_piutang WHERE status<>'LUNAS'", alt="s"),
@@ -385,19 +386,24 @@ def get_transaksi(db, qs):
 
 
 def laporan(db):
-    # Rincian per hari: total selalu = barang + jasa + biaya_lain - diskon (lihat post_transaksi).
+    # Hanya penjualan (jns='JUAL') yang masuk omzet/laporan keuangan.
+    # Order lama (jns='ORDER', ex Sales Order) tetap tersimpan & bisa dicari,
+    # tapi TIDAK dihitung: order != penjualan (di aplikasi lama penjualan TJ
+    # dibuat dari SO — menghitung keduanya = dobel).
+    JUAL = "jns = 'JUAL'"
     per = db.fetchall(
         "SELECT tgltrans AS tgl, COUNT(*) jml, "
         "COALESCE(SUM(total),0) omzet, "
         "COALESCE(SUM(jasadesain),0) jasa, "
         "COALESCE(SUM(biayalain),0) biaya_lain, "
         "COALESCE(SUM(diskon),0) diskon "
-        "FROM transaksi GROUP BY tgltrans ORDER BY tgltrans DESC LIMIT 30")
+        f"FROM transaksi WHERE {JUAL} GROUP BY tgltrans ORDER BY tgltrans DESC LIMIT 30")
     # Isi penjualan_barang per hari dari detil (JOIN agar tanggal tetap dari header transaksi).
     detil_hari = {}
     for r in db.fetchall(
             "SELECT t.tgltrans AS tgl, COALESCE(SUM(d.subtotal),0) AS barang "
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+            f"WHERE t.{JUAL} "
             "GROUP BY t.tgltrans"):
         detil_hari[r["tgl"]] = float(r["barang"] or 0)
     for r in per:
@@ -413,11 +419,12 @@ def laporan(db):
         "COALESCE(SUM(jasadesain),0) jasa, "
         "COALESCE(SUM(biayalain),0) biaya_lain, "
         "COALESCE(SUM(diskon),0) diskon "
-        "FROM transaksi GROUP BY substr(tgltrans,1,7) ORDER BY bulan DESC LIMIT 24")
+        f"FROM transaksi WHERE {JUAL} GROUP BY substr(tgltrans,1,7) ORDER BY bulan DESC LIMIT 24")
     detil_bulan = {}
     for r in db.fetchall(
             "SELECT substr(t.tgltrans,1,7) AS bulan, COALESCE(SUM(d.subtotal),0) AS barang "
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+            f"WHERE t.{JUAL} "
             "GROUP BY substr(t.tgltrans,1,7)"):
         detil_bulan[r["bulan"]] = float(r["barang"] or 0)
     per_bulan = []
@@ -433,17 +440,21 @@ def laporan(db):
         })
     ter = db.fetchall(
         "SELECT d.kodebarang, b.nama AS namabarang, COALESCE(SUM(d.jmljual),0) qty, COALESCE(SUM(d.subtotal),0) nilai "
-        "FROM transaksi_detil d LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+        "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+        f"WHERE t.{JUAL} "
         "GROUP BY d.kodebarang, b.nama ORDER BY qty DESC LIMIT 20")
-    # Pendapatan per barang (semua transaksi detil dikelompokkan per kode barang).
+    # Pendapatan per barang (penjualan saja, dikelompokkan per kode barang).
     per_barang = db.fetchall(
         "SELECT d.kodebarang, COALESCE(MAX(b.nama), MAX(d.namapesanan), d.kodebarang) AS namabarang, "
         "COUNT(*) AS jml_transaksi, COALESCE(SUM(d.jmljual),0) AS qty, "
         "COALESCE(SUM(d.subtotal),0) AS pendapatan_barang "
-        "FROM transaksi_detil d LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+        "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+        f"WHERE t.{JUAL} "
         "GROUP BY d.kodebarang ORDER BY pendapatan_barang DESC")
-    total_jasa = float(db.fetchone("SELECT COALESCE(SUM(jasadesain),0) s FROM transaksi")["s"] or 0)
-    total_barang_all = float(db.fetchone("SELECT COALESCE(SUM(subtotal),0) s FROM transaksi_detil")["s"] or 0)
+    total_jasa = float(db.fetchone(f"SELECT COALESCE(SUM(jasadesain),0) s FROM transaksi WHERE {JUAL}")["s"] or 0)
+    total_barang_all = float(db.fetchone(
+        "SELECT COALESCE(SUM(d.subtotal),0) s FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+        f"WHERE t.{JUAL}")["s"] or 0)
     ringkasan = {
         "pendapatan_barang": total_barang_all,
         "jasa_desain": total_jasa,
