@@ -83,7 +83,7 @@ function renderCart(){
  let tot=cart.reduce((a,c)=>a+c.subtotal,0)+jasa+lain;
  $('#cartBox').innerHTML='<table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Harga</th><th>Subtotal</th><th></th></tr>'
  +cart.map((c,i)=>`<tr><td>${esc(c.namapesanan)}<br><small>${esc(c.kodebarang)}</small></td><td>${c.jmljual}</td><td>${esc(c.satuanjual)}</td><td>${rp(c.hrg_terjual/c.jmljual||0)}</td><td>${rp(c.subtotal)}</td><td><button onclick="cart.splice(${i},1);renderCart()">hapus</button></td></tr>`).join('')
- +`</table><p><b>Total (item + jasa desain + biaya lain): ${rp(tot)}</b></p>`;
+ +`</table><p>Penjualan barang: ${rp(cart.reduce((a,c)=>a+c.subtotal,0))} + Jasa desain: ${rp(jasa)} + Biaya lain: ${rp(lain)} = <b>Total (item + jasa desain + biaya lain): ${rp(tot)}</b></p>`;
 }
 async function simpanTransaksi(){
  if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
@@ -104,9 +104,15 @@ async function pelanggan(){
 }
 async function laporan(){
  const d=await api('GET','/api/laporan');
- $('#page').innerHTML='<div class="card"><h3>Laporan Penjualan per Hari</h3><table><tr><th>Tanggal</th><th>Transaksi</th><th>Omzet</th></tr>'
- +d.per_hari.map(x=>`<tr><td>${esc(x.tgl)}</td><td>${x.jml}</td><td>${rp(x.omzet)}</td></tr>`).join('')+'</table></div>'
- +'<div class="card"><h3>Barang Terlaris</h3><table><tr><th>Barang</th><th>Qty terjual</th><th>Nilai</th></tr>'
+ const bulan=(d.per_bulan||[]);
+ $('#page').innerHTML='<div class="card"><h3>Keuangan Bulanan — Jasa, Penjualan Barang & Total Keseluruhan</h3>'
+ +'<p class="mut">Rumus: <b>Total = Penjualan Barang + Jasa Desain + Biaya Lain − Diskon</b>. Kolom Selisih harus Rp 0.</p>'
+ +'<table><tr><th>Bulan</th><th>Transaksi</th><th>Penjualan Barang</th><th>Jasa Desain</th><th>Biaya Lain</th><th>Diskon</th><th>Total Keseluruhan</th><th>Selisih</th></tr>'
+ +bulan.map(x=>`<tr><td>${esc(x.bulan)}</td><td>${x.jml}</td><td>${rp(x.penjualan_barang)}</td><td>${rp(x.jasa)}</td><td>${rp(x.biaya_lain)}</td><td>${rp(x.diskon)}</td><td><b>${rp(x.total)}</b></td><td>${rp(x.selisih)}</td></tr>`).join('')
+ +'</table></div>'
+ +'<div class="card"><h3>Laporan Penjualan per Hari</h3><table><tr><th>Tanggal</th><th>Transaksi</th><th>Penjualan Barang</th><th>Jasa</th><th>Biaya Lain</th><th>Diskon</th><th>Omzet (Total)</th><th>Selisih</th></tr>'
+ +d.per_hari.map(x=>`<tr><td>${esc(x.tgl)}</td><td>${x.jml}</td><td>${rp(x.penjualan_barang)}</td><td>${rp(x.jasa)}</td><td>${rp(x.biaya_lain)}</td><td>${rp(x.diskon)}</td><td><b>${rp(x.omzet)}</b></td><td>${rp(x.selisih)}</td></tr>`).join('')+'</table></div>'
+ +'<div class="card"><h3>Barang Terlaris</h3><table><tr><th>Barang</th><th>Qty terjual</th><th>Nilai (penjualan barang)</th></tr>'
  +d.terlaris.map(x=>`<tr><td>${esc(x.namabarang||x.kodebarang)}</td><td>${x.qty}</td><td>${rp(x.nilai)}</td></tr>`).join('')+'</table></div>';
 }
 async function imp(){

@@ -311,14 +311,57 @@ def get_transaksi(db, qs):
 
 
 def laporan(db):
+    # Rincian per hari: total selalu = barang + jasa + biaya_lain - diskon (lihat post_transaksi).
     per = db.fetchall(
-        "SELECT tgltrans AS tgl, COUNT(*) jml, COALESCE(SUM(total),0) omzet "
+        "SELECT tgltrans AS tgl, COUNT(*) jml, "
+        "COALESCE(SUM(total),0) omzet, "
+        "COALESCE(SUM(jasadesain),0) jasa, "
+        "COALESCE(SUM(biayalain),0) biaya_lain, "
+        "COALESCE(SUM(diskon),0) diskon "
         "FROM transaksi GROUP BY tgltrans ORDER BY tgltrans DESC LIMIT 30")
+    # Isi penjualan_barang per hari dari detil (JOIN agar tanggal tetap dari header transaksi).
+    detil_hari = {}
+    for r in db.fetchall(
+            "SELECT t.tgltrans AS tgl, COALESCE(SUM(d.subtotal),0) AS barang "
+            "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+            "GROUP BY t.tgltrans"):
+        detil_hari[r["tgl"]] = float(r["barang"] or 0)
+    for r in per:
+        r["penjualan_barang"] = detil_hari.get(r["tgl"], 0.0)
+        # Koreksi pembulatan: paksa total = barang+jasa+lain-diskon per baris
+        r["_hitung"] = r["penjualan_barang"] + float(r["jasa"] or 0) + float(r["biaya_lain"] or 0) - float(r["diskon"] or 0)
+        r["selisih"] = float(r["omzet"] or 0) - r["_hitung"]
+        del r["_hitung"]
+    # Rincian BULANAN yang bisa diaudit (ini yang dulu tidak ada -> terlihat selisih).
+    bulan_rows = db.fetchall(
+        "SELECT substr(tgltrans,1,7) AS bulan, COUNT(*) jml, "
+        "COALESCE(SUM(total),0) total, "
+        "COALESCE(SUM(jasadesain),0) jasa, "
+        "COALESCE(SUM(biayalain),0) biaya_lain, "
+        "COALESCE(SUM(diskon),0) diskon "
+        "FROM transaksi GROUP BY substr(tgltrans,1,7) ORDER BY bulan DESC LIMIT 24")
+    detil_bulan = {}
+    for r in db.fetchall(
+            "SELECT substr(t.tgltrans,1,7) AS bulan, COALESCE(SUM(d.subtotal),0) AS barang "
+            "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+            "GROUP BY substr(t.tgltrans,1,7)"):
+        detil_bulan[r["bulan"]] = float(r["barang"] or 0)
+    per_bulan = []
+    for r in bulan_rows:
+        b = r["bulan"]
+        barang = detil_bulan.get(b, 0.0)
+        total = float(r["total"] or 0)
+        jasa = float(r["jasa"] or 0); lain = float(r["biaya_lain"] or 0); disk = float(r["diskon"] or 0)
+        per_bulan.append({
+            "bulan": b, "jml": r["jml"],
+            "penjualan_barang": barang, "jasa": jasa, "biaya_lain": lain, "diskon": disk,
+            "total": total, "selisih": total - (barang + jasa + lain - disk),
+        })
     ter = db.fetchall(
         "SELECT d.kodebarang, b.nama AS namabarang, COALESCE(SUM(d.jmljual),0) qty, COALESCE(SUM(d.subtotal),0) nilai "
         "FROM transaksi_detil d LEFT JOIN md_barang b ON b.kode=d.kodebarang "
         "GROUP BY d.kodebarang, b.nama ORDER BY qty DESC LIMIT 20")
-    return {"per_hari": per, "terlaris": ter}
+    return {"per_hari": per, "per_bulan": per_bulan, "terlaris": ter}
 
 
 def cetak(db, notrans):
@@ -331,12 +374,13 @@ def cetak(db, notrans):
         f"<tr><td>{H2.escape(str(x.get('namapesanan') or ''))}</td><td>{x.get('jmljual')}</td>"
         f"<td>{H2.escape(str(x.get('satuanjual') or ''))}</td><td>{float(x.get('hrg_terjual') or 0):,.0f}</td></tr>"
         for x in d)
+    subtotal_barang = sum(float(x.get('subtotal') or 0) for x in d)
     html = f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Faktur {H2.escape(notrans)}</title>
 <style>body{{font-family:Arial;margin:24px;color:#111}} h1{{margin:0}} .mut{{color:#555}} table{{width:100%;border-collapse:collapse}} th,td{{border-bottom:1px solid #ddd;padding:6px}} @media print{{button{{display:none}}}}</style></head><body>
 <h1>Percetakan</h1><p class="mut">Faktur {H2.escape(notrans)} — {H2.escape(str(t.get('tgltrans')))}</p>
 <p>Pelanggan: <b>{H2.escape(str(p.get('nama') or t.get('kodepelanggan') or '-'))}</b><br>{H2.escape(str(p.get('alamat') or ''))} {H2.escape(str(p.get('kota') or ''))}</p>
 <table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Subtotal</th></tr>{rows}</table>
-<p>Jasa desain: {float(t.get('jasadesain') or 0):,.0f} &nbsp; Biaya lain: {float(t.get('biayalain') or 0):,.0f}</p><h3>Total: Rp {float(t.get('total') or 0):,.0f}</h3>
+<p>Subtotal barang: Rp {subtotal_barang:,.0f}<br>Jasa desain: {float(t.get('jasadesain') or 0):,.0f} &nbsp; Biaya lain: {float(t.get('biayalain') or 0):,.0f} &nbsp; Diskon: {float(t.get('diskon') or 0):,.0f}</p><h3>Total: Rp {float(t.get('total') or 0):,.0f}</h3>
 <button onclick="window.print()">Cetak</button></body></html>"""
     return 200, "text/html; charset=utf-8", html.encode()
 
