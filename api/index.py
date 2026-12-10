@@ -90,8 +90,29 @@ class DB:
             self._seed_sqlite()
 
     # ---------- koneksi ----------
+    # PERF: satu koneksi Postgres dipakai ulang untuk SEMUA query dalam satu
+    # request. Sebelumnya execute() membuka koneksi pooler baru per query
+    # (TLS+auth ~1,5 dtk/query -> dashboard 6 query = ~10 dtk). Koneksi
+    # ditutup hanya oleh handle() di finally, bukan per query.
+    _pg_conn = None
+
     def _pgconnect(self):
-        return self._pg.connect(DATABASE_URL)
+        if self._pg_conn is None or getattr(self._pg_conn, "closed", 1):
+            self._pg_conn = self._pg.connect(DATABASE_URL)
+        return self._pg_conn
+
+    def close(self):
+        if _USE_PG and self._pg_conn is not None and not getattr(self._pg_conn, "closed", 1):
+            try:
+                self._pg_conn.close()
+            except Exception:
+                pass
+            self._pg_conn = None
+        elif not _USE_PG:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
 
     def _seed_sqlite(self):
         c = self.conn
@@ -113,21 +134,22 @@ class DB:
 
     # ---------- eksekusi ----------
     def execute(self, sql, args=()):
-        """Jalankan SQL ?-placeholder; kembalikan list[dict]. Untuk PG, konversi %s."""
+        """Jalankan SQL ?-placeholder; kembalikan list[dict]. Untuk PG, konversi %s.
+
+        PG: pakai koneksi bersama milik request ini (jangan commit/close per
+        query — commit hanya dilakukan path tulis via commit()).
+        """
         if _USE_PG:
             sql_pg = sql.replace("?", "%s")
             conn = self._pgconnect()
+            cur = conn.cursor(cursor_factory=self._extras.RealDictCursor)
             try:
-                cur = conn.cursor(cursor_factory=self._extras.RealDictCursor)
                 cur.execute(sql_pg, args)
                 if cur.description:
-                    rows = [dict(r) for r in cur.fetchall()]
-                else:
-                    rows = []
-                conn.commit()
-                return rows
+                    return [dict(r) for r in cur.fetchall()]
+                return []
             finally:
-                conn.close()
+                cur.close()
         cur = self.conn.execute(sql, args)
         if cur.description:
             rows = [dict(r) for r in cur.fetchall()]
@@ -135,6 +157,11 @@ class DB:
             rows = []
         self.conn.commit()
         return rows
+
+    def commit(self):
+        """Commit transaksi tulis (PG). Aman dipanggil di mode SQLite (no-op)."""
+        if _USE_PG and self._pg_conn is not None and not getattr(self._pg_conn, "closed", 1):
+            self._pg_conn.commit()
 
     def executescript_tx(self, statements):
         """Jalankan beberapa (sql,args) dalam satu transaksi terbaik-untuk-kita.
@@ -149,8 +176,11 @@ class DB:
                 for sql, args in statements:
                     cur.execute(sql.replace("?", "%s"), args)
                 conn.commit()
+            except Exception:
+                conn.rollback()
+                raise
             finally:
-                conn.close()
+                cur.close()
         else:
             try:
                 for sql, args in statements:
@@ -268,7 +298,16 @@ def handle(method, path, query_string="", body=None):
     except Exception as e:
         import traceback
         traceback.print_exc()
+        # rollback koneksi bersama agar request berikutnya tidak mewarisi
+        # transaksi aborted (PG: satu error membatalkan seluruh transaksi).
+        try:
+            if _USE_PG and db._pg_conn is not None and not getattr(db._pg_conn, "closed", 1):
+                db._pg_conn.rollback()
+        except Exception:
+            pass
         return _json({"error": str(e)}, 500)
+    finally:
+        db.close()
 
 
 def _json(obj, code=200):
@@ -450,19 +489,37 @@ def _upsert_row(db, tbl, cols, vals, pk="kode"):
 
 
 def post_barang(db, body):
+    kode = str(body.get("kode") or "").strip().upper()
+    nama = str(body.get("nama") or "").strip()
+    if not kode or not nama:
+        return _json({"error": "kode dan nama barang wajib diisi"}, 400)
+    existing = db.fetchone("SELECT * FROM md_barang WHERE kode=?", (kode,))
     cols = ["kode", "nama", "kodesatuan", "kodekategori", "kodekelompok", "hrg_beli", "hrg_jual",
             "stok_awal", "stok_masuk", "stok_keluar", "stok_opname", "stok_min", "stok_max",
             "panjang", "lebar", "aktif"]
-    vals = (body.get("kode", ""), body.get("nama", ""), body.get("kodesatuan", "PCS"),
-            body.get("kodekategori", ""), body.get("kodekelompok", ""),
-            float(body.get("hrg_beli") or 0), float(body.get("hrg_jual") or 0),
-            float(body.get("stok_awal") or 0), float(body.get("stok_masuk") or 0),
-            float(body.get("stok_keluar") or 0), float(body.get("stok_opname") or 0),
-            float(body.get("stok_min") or 0), float(body.get("stok_max") or 0),
-            float(body.get("panjang") or 0), float(body.get("lebar") or 0), 1)
+    # Mode edit lewat form web: hanya field form boleh menimpa stock ledger lama.
+    def _num(key, default=0.0):
+        if key in body and body.get(key) not in (None, ""):
+            return float(body.get(key) or 0)
+        return float(default)
+
+    vals = (kode, nama, str(body.get("kodesatuan") or "PCS"),
+            str(body.get("kodekategori") or ((existing or {}).get("kodekategori") or "")),
+            str(body.get("kodekelompok") or ((existing or {}).get("kodekelompok") or "")),
+            _num("hrg_beli", (existing or {}).get("hrg_beli") or 0),
+            _num("hrg_jual", (existing or {}).get("hrg_jual") or 0),
+            _num("stok_awal", (existing or {}).get("stok_awal") or 0),
+            _num("stok_masuk", (existing or {}).get("stok_masuk") or 0),
+            _num("stok_keluar", (existing or {}).get("stok_keluar") or 0),
+            _num("stok_opname", (existing or {}).get("stok_opname") or 0),
+            _num("stok_min", (existing or {}).get("stok_min") or 0),
+            _num("stok_max", (existing or {}).get("stok_max") or 0),
+            _num("panjang", (existing or {}).get("panjang") or 0),
+            _num("lebar", (existing or {}).get("lebar") or 0), 1)
     _upsert_row(db, "md_barang", cols, vals)
-    db.execute(*log_stmt(f"Barang {body.get('kode', '')}"))
-    return _json({"ok": True}, 201)
+    db.execute(*log_stmt(f"Barang {kode}"))
+    db.commit()  # PG: execute() tidak commit per query lagi (lihat DB.execute)
+    return _json({"ok": True, "kode": kode, "hrg_jual": float(vals[6])}, 201)
 
 
 def post_pelanggan(db, body):
@@ -472,6 +529,7 @@ def post_pelanggan(db, body):
             body.get("email", ""), float(body.get("min_beli") or 0), 1)
     _upsert_row(db, "md_pelanggan", cols, vals)
     db.execute(*log_stmt(f"Pelanggan {body.get('kode', '')}"))
+    db.commit()  # PG: execute() tidak commit per query lagi (lihat DB.execute)
     return _json({"ok": True}, 201)
 
 
@@ -511,6 +569,7 @@ def do_import(db, body):
             n += 1
         counts[tbl] = n
     db.execute(*log_stmt(f"Import data_live.json {counts}"))
+    db.commit()  # PG: execute() tidak commit per query lagi (lihat DB.execute)
     return _json({"ok": True, "imported": counts})
 
 

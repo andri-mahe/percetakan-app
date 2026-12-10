@@ -28,17 +28,34 @@ th{background:#f1f5f9} input,select,textarea{padding:8px;border:1px solid #cbd5e
 const $=s=>document.querySelector(s); const rp=n=>'Rp '+Number(n||0).toLocaleString('id-ID');
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(m,u,b){const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
+// --- PERF: cache GET per sesi (pindah tab instan, tidak fetch ulang) ---
+const _cache={};
+async function apiGet(u){
+ const now=Date.now();
+ // data katalog (barang/pelanggan) jarang berubah -> cache 60 dtk.
+ // dashboard/laporan bisa berubah setelah transaksi -> cache hanya 10 dtk.
+ const ttl=u.includes('/api/barang')||u.includes('/api/pelanggan')?60000:10000;
+ const c=_cache[u];
+ if(c && now-c.t<ttl)return c.v;
+ const v=await api('GET',u);
+ _cache[u]={v,t:now};
+ return v;
+}
+function invalidateCache(){for(const k in _cache)delete _cache[k]}
 function showErr(e){$('#msg').innerHTML='<div class="card err">'+esc(e.message)+'</div>'}
 let cur='dash';
 document.querySelectorAll('#menu button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#menu button').forEach(x=>x.classList.remove('on'));b.classList.add('on');cur=b.dataset.t;load()});
 setInterval(()=>{$('#jam').textContent=new Date().toLocaleString('id-ID')},1000);
+// Prefetch katalog saat halaman pertama dibuka (paralel, tak memblokir):
+// saat user pindah ke Kasir/Barang, datanya sudah siap -> terasa instan.
+(function(){['/api/barang','/api/pelanggan'].forEach(u=>{apiGet(u).catch(()=>{})})})();
 async function load(){
  $('#msg').innerHTML='';
  try{ if(cur==='dash')await dash(); else if(cur==='kasir')await kasir(); else if(cur==='barang')await barang(); else if(cur==='pelanggan')await pelanggan(); else if(cur==='laporan')await laporan(); else if(cur==='import')await imp(); }
  catch(e){showErr(e)}
 }
 async function dash(){
- const d=await api('GET','/api/dashboard');
+ const d=await apiGet('/api/dashboard');
  $('#page').innerHTML='<div class="kpi">'
  +`<div class="box">Transaksi hari ini<b>${d.trans_hari_ini}</b></div>`
  +`<div class="box">Omzet hari ini<b>${rp(d.omzet_hari_ini)}</b></div>`
@@ -51,24 +68,34 @@ async function dash(){
 }
 let cart=[];
 async function kasir(){
- const [b,p]=await Promise.all([api('GET','/api/barang'),api('GET','/api/pelanggan')]);
+ const [b,p]=await Promise.all([apiGet('/api/barang'),apiGet('/api/pelanggan')]);
  const today=new Date().toISOString().slice(0,10);
  $('#page').innerHTML='<div class="card"><h3>Transaksi Penjualan (SPK / Faktur)</h3><div class="grid">'
  +`<div><label>Tanggal</label><input id="t_tgl" type="date" value="${today}"></div>`
  +`<div><label>Pelanggan</label><select id="t_pel">${p.map(x=>`<option value="${esc(x.kode)}">${esc(x.nama)} (${esc(x.kode)})</option>`).join('')}</select></div>`
  +`<div><label>Jasa Desain (Rp)</label><input id="t_jasa" type="number" value="0"></div>`
  +`<div><label>Biaya Lain (Rp)</label><input id="t_lain" type="number" value="0"></div></div>`
- +'<h4>Tambah item</h4><div class="grid"><div><label>Barang</label><select id="t_brg">'+b.map(x=>`<option value="${esc(x.kode)}">${esc(x.nama)} — ${rp(x.hrg_jual)}</option>`).join('')+'</select></div>'
+ +'<h4>Tambah item</h4><div class="grid"><div><label>Barang</label><select id="t_brg" onchange="pilihBarang()">'+b.map(x=>`<option value="${esc(x.kode)}">${esc(x.nama)} — ${rp(x.hrg_jual)}</option>`).join('')+'</select></div>'
  +'<div><label>Nama pesanan</label><input id="t_pesanan" placeholder="mis. Cetak banner 3x1"></div>'
  +'<div><label>Jumlah</label><input id="t_jml" type="number" value="1" step="any"></div>'
  +'<div><label>Panjang</label><input id="t_panjang" type="number" value="0" step="any"></div>'
  +'<div><label>Lebar</label><input id="t_lebar" type="number" value="0" step="any"></div>'
  +'<div><label>Harga jual satuan</label><input id="t_hrg" type="number" value="0"></div></div>'
+ +'<p id="t_pratinjau" class="mut"></p>'
  +'<p><button class="btn" onclick="addCart()">+ Tambah ke keranjang</button></p>'
  +'<div id="cartBox"></div>'
  +'<p><button class="btn2" onclick="renderCart()">Hitung ulang</button> <button class="btn" onclick="simpanTransaksi()">Simpan Transaksi</button></p>'
  +'<div id="hasil"></div></div>';
- window._barang=b; cart=[]; renderCart();
+ window._barang=b; cart=[]; renderCart(); pilihBarang();
+}
+function pilihBarang(){
+ // Harga otomatis muncul dari master barang (hrg_jual) begitu barang dipilih.
+ // User tetap bisa menimpa manual di kolom Harga; kosong = pakai harga master.
+ const x=(window._barang||[]).find(v=>v.kode===$('#t_brg')?.value);
+ const h=$('#t_hrg'); if(h) h.value=x?x.hrg_jual:0;
+ const p=$('#t_pesanan'); if(p&&!p.value&&x) p.value=x.nama;
+ const s=$('#t_sat'); if(s&&x) s.textContent=x.kodesatuan||'';
+ const pr=$('#t_pratinjau'); if(pr&&x) pr.textContent='Harga master: '+rp(x.hrg_jual)+' / '+esc(x.kodesatuan||'satuan');
 }
 function addCart(){
  const sel=$('#t_brg'); const x=window._barang.find(v=>v.kode===sel.value); if(!x)return;
@@ -89,21 +116,48 @@ async function simpanTransaksi(){
  if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
  const body={tgltrans:$('#t_tgl').value,kodepelanggan:$('#t_pel').value,jasadesain:parseFloat($('#t_jasa').value||0),biayalain:parseFloat($('#t_lain').value||0),detil:cart};
  const r=await api('POST','/api/transaksi',body);
+ invalidateCache();
  $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/api/cetak?id='+encodeURIComponent(r.notrans)+'" target="_blank">Cetak faktur</a></div>';
  cart=[];renderCart();
 }
 async function barang(){
- const b=await api('GET','/api/barang');
- $('#page').innerHTML='<div class="card"><h3>Daftar Barang</h3><table><tr><th>Kode</th><th>Nama</th><th>Satuan</th><th>Hrg Beli</th><th>Hrg Jual</th><th>Stok Akhir</th></tr>'
- +b.map(x=>`<tr><td>${esc(x.kode)}</td><td>${esc(x.nama)}</td><td>${esc(x.kodesatuan)}</td><td>${rp(x.hrg_beli)}</td><td>${rp(x.hrg_jual)}</td><td>${x.stok_akhir}</td></tr>`).join('')+'</table></div>';
+ const b=await apiGet('/api/barang');
+ $('#page').innerHTML='<div class="card"><h3>Tambah / Ubah Barang</h3><p>Harga jual di sini yang otomatis muncul di Kasir saat barang dipilih.</p><div class="grid">'
+ +'<div><label>Kode *</label><input id="b_kode" placeholder="mis. BRG073"></div>'
+ +'<div><label>Nama barang *</label><input id="b_nama" placeholder="mis. Banner 280gr"></div>'
+ +'<div><label>Satuan</label><select id="b_satuan"><option>PCS</option><option>MTR</option><option>LBR</option><option>RIM</option><option>BOX</option><option>SET</option></select></div>'
+ +'<div><label>Harga beli (Rp)</label><input id="b_beli" type="number" value="0" step="any"></div>'
+ +'<div><label>Harga jual (Rp) *</label><input id="b_jual" type="number" value="0" step="any"></div>'
+ +'<div><label>Stok awal</label><input id="b_stok" type="number" value="0" step="any"></div>'
+ +'</div><p><button class="btn" onclick="simpanBarang()">Simpan barang ke database</button> <button class="btn2" onclick="barang()">Muat ulang</button></p><div id="b_hasil"></div></div>'
+ +'<div class="card"><h3>Daftar Barang</h3><table><tr><th>Kode</th><th>Nama</th><th>Satuan</th><th>Hrg Beli</th><th>Hrg Jual</th><th>Stok Akhir</th><th></th></tr>'
+ +b.map(x=>`<tr><td>${esc(x.kode)}</td><td>${esc(x.nama)}</td><td>${esc(x.kodesatuan)}</td><td>${rp(x.hrg_beli)}</td><td>${rp(x.hrg_jual)}</td><td>${x.stok_akhir}</td><td><button onclick="editBarang('${esc(x.kode)}')">Edit</button></td></tr>`).join('')+'</table></div>';
+ window._barang=b;
+}
+function editBarang(kode){
+ const x=(window._barang||[]).find(v=>v.kode===kode); if(!x)return;
+ $('#b_kode').value=x.kode; $('#b_nama').value=x.nama||''; $('#b_satuan').value=x.kodesatuan||'PCS';
+ $('#b_beli').value=x.hrg_beli||0; $('#b_jual').value=x.hrg_jual||0; $('#b_stok').value=x.stok_awal||0;
+ window.scrollTo({top:0,behavior:'smooth'});
+}
+async function simpanBarang(){
+ const kode=($('#b_kode').value||'').trim().toUpperCase(), nama=($('#b_nama').value||'').trim();
+ if(!kode||!nama){$('#b_hasil').innerHTML='<p class="err">Kode dan nama barang wajib diisi.</p>';return}
+ const body={kode,nama,kodesatuan:$('#b_satuan').value,hrg_beli:parseFloat($('#b_beli').value||0),hrg_jual:parseFloat($('#b_jual').value||0),stok_awal:parseFloat($('#b_stok').value||0)};
+ try{
+  const r=await api('POST','/api/barang',body);
+  invalidateCache();
+  $('#b_hasil').innerHTML='<div class="card">✅ Barang <b>'+esc(kode)+'</b> tersimpan ke database — harga jual '+rp(body.hrg_jual)+' akan otomatis muncul di Kasir.</div>';
+  await barang();
+ }catch(e){$('#b_hasil').innerHTML='<p class="err">'+esc(e.message)+'</p>'}
 }
 async function pelanggan(){
- const p=await api('GET','/api/pelanggan');
+ const p=await apiGet('/api/pelanggan');
  $('#page').innerHTML='<div class="card"><h3>Daftar Pelanggan</h3><table><tr><th>Kode</th><th>Nama</th><th>Alamat</th><th>Kota</th><th>Telp</th></tr>'
  +p.map(x=>`<tr><td>${esc(x.kode)}</td><td>${esc(x.nama)}</td><td>${esc(x.alamat||'')}</td><td>${esc(x.kota||'')}</td><td>${esc(x.telp1||'')}</td></tr>`).join('')+'</table></div>';
 }
 async function laporan(){
- const d=await api('GET','/api/laporan');
+ const d=await apiGet('/api/laporan');
  const bulan=(d.per_bulan||[]);
  $('#page').innerHTML='<div class="card"><h3>Keuangan Bulanan — Jasa, Penjualan Barang & Total Keseluruhan</h3>'
  +'<p class="mut">Rumus: <b>Total = Penjualan Barang + Jasa Desain + Biaya Lain − Diskon</b>. Kolom Selisih harus Rp 0.</p>'
@@ -119,6 +173,6 @@ async function imp(){
  $('#page').innerHTML='<div class="card"><h3>Import Data Live Firebird</h3><p>Upload file hasil ekspor Firebird 2.5 (skema/data) atau CSV. Untuk sekarang server membaca <code>data_live.json</code> di folder ini bila ada.</p>'
  +'<p><button class="btn" onclick="doImport()">Import sekarang</button></p><div id="impRes"></div></div>';
 }
-async function doImport(){const r=await api('POST','/api/import',{});$('#impRes').innerHTML='<pre>'+esc(JSON.stringify(r,null,2))+'</pre>'}
+async function doImport(){const r=await api('POST','/api/import',{});invalidateCache();$('#impRes').innerHTML='<pre>'+esc(JSON.stringify(r,null,2))+'</pre>'}
 load();
 </script></body></html>
