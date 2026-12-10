@@ -1,0 +1,519 @@
+"""Percetakan API — Vercel Serverless Function (Python) + Supabase Postgres.
+
+Env wajib di Vercel (simpan di Vercel > Settings > Environment Variables):
+  SUPABASE_URL            https://<project-ref>.supabase.co
+  SUPABASE_SERVICE_ROLE_KEY   service_role key (RAHASIA — jangan commit)
+  DATABASE_URL            postgresql://... (pooler Supabase) — dipakai backend ini
+
+Fallback lokal: bila DATABASE_URL kosong, pakai SQLite di folder ini
+(untuk pengembangan di mesin sendiri, bukan untuk produksi Vercel).
+"""
+
+import hashlib
+import html as H2
+import json
+import os
+import re
+import sqlite3
+from datetime import date, datetime
+from urllib.parse import parse_qs, urlparse
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+_USE_PG = bool(DATABASE_URL)
+
+SCHEMA_SQLITE = """
+CREATE TABLE IF NOT EXISTS md_satuan(kode TEXT PRIMARY KEY, nama TEXT);
+CREATE TABLE IF NOT EXISTS md_kategori(kode TEXT PRIMARY KEY, nama TEXT, aktif INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS md_kelompok(kode TEXT PRIMARY KEY, nama TEXT, aktif INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS md_barang(
+  kode TEXT PRIMARY KEY, nama TEXT, kodesatuan TEXT, kodekategori TEXT, kodekelompok TEXT,
+  hrg_beli REAL DEFAULT 0, hrg_jual REAL DEFAULT 0,
+  stok_awal REAL DEFAULT 0, stok_masuk REAL DEFAULT 0, stok_keluar REAL DEFAULT 0,
+  stok_opname REAL DEFAULT 0, stok_min REAL DEFAULT 0, stok_max REAL DEFAULT 0,
+  panjang REAL DEFAULT 0, lebar REAL DEFAULT 0, aktif INTEGER DEFAULT 1,
+  stok_asal TEXT DEFAULT '', jns_stok TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS md_pelanggan(
+  kode TEXT PRIMARY KEY, nama TEXT, alamat TEXT, kota TEXT, provinsi TEXT,
+  telp1 TEXT DEFAULT '', telp2 TEXT DEFAULT '', email TEXT DEFAULT '',
+  min_beli REAL DEFAULT 0, aktif INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS md_pemasok(
+  kode TEXT PRIMARY KEY, nama TEXT, alamat TEXT, kota TEXT, provinsi TEXT,
+  telp1 TEXT DEFAULT '', email TEXT DEFAULT '', aktif INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS md_karyawan(
+  kode TEXT PRIMARY KEY, nama TEXT, jabatan TEXT DEFAULT '', aktif INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS md_user(
+  id TEXT PRIMARY KEY, namauser TEXT, pswd TEXT, aktiflogin INTEGER DEFAULT 1,
+  izinhrg INTEGER DEFAULT 0, updatehrg INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS md_jenis_nontunai(kode TEXT PRIMARY KEY, nama TEXT);
+CREATE TABLE IF NOT EXISTS transaksi(
+  notrans TEXT PRIMARY KEY, tgltrans TEXT, jns TEXT DEFAULT 'JUAL',
+  kodepelanggan TEXT, kodekaryawan TEXT, kodesales TEXT DEFAULT '',
+  catatan TEXT DEFAULT '', jasadesain REAL DEFAULT 0, biayalain REAL DEFAULT 0,
+  diskon REAL DEFAULT 0, total REAL DEFAULT 0, bayar REAL DEFAULT 0,
+  kembalian REAL DEFAULT 0, status TEXT DEFAULT 'SELESAI', tglorder TEXT DEFAULT '', tglestimasi TEXT DEFAULT '');
+CREATE TABLE IF NOT EXISTS transaksi_detil(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, notrans TEXT, kodebarang TEXT,
+  namapesanan TEXT DEFAULT '', satuanjual TEXT, jmljual REAL DEFAULT 0,
+  panjang REAL DEFAULT 0, lebar REAL DEFAULT 0,
+  hrg_beli REAL DEFAULT 0, hrg_jual REAL DEFAULT 0, hrg_terjual REAL DEFAULT 0,
+  subtotal REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS tr_kartu_piutang(
+  nopiutang TEXT PRIMARY KEY, kodepelanggan TEXT, tgl TEXT, total REAL DEFAULT 0,
+  sisa REAL DEFAULT 0, status TEXT DEFAULT 'BELUM LUNAS');
+CREATE TABLE IF NOT EXISTS keuangan(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, tgl TEXT, nokas TEXT DEFAULT '', idkas TEXT DEFAULT '',
+  keterangan TEXT, jenis TEXT, jumlah REAL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS app_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, tgl TEXT, jam TEXT, keterangan TEXT, user_id TEXT DEFAULT '');
+"""
+
+
+class DB:
+    """Adapter tipis SQLite/Postgres agar logika endpoint sama di dua tempat."""
+
+    def __init__(self):
+        if _USE_PG:
+            import psycopg2
+            import psycopg2.extras
+
+            self._pg = psycopg2
+            self._extras = psycopg2.extras
+            self.conn = None
+        else:
+            self.path = os.path.join(BASE, "percetakan_local.db")
+            self.conn = sqlite3.connect(self.path)
+            self.conn.row_factory = sqlite3.Row
+            self.conn.execute("PRAGMA foreign_keys=ON")
+            self.conn.executescript(SCHEMA_SQLITE)
+            self.conn.commit()
+            self._seed_sqlite()
+
+    # ---------- koneksi ----------
+    def _pgconnect(self):
+        return self._pg.connect(DATABASE_URL)
+
+    def _seed_sqlite(self):
+        c = self.conn
+        cur = c.execute("SELECT COUNT(*) n FROM md_satuan")
+        if cur.fetchone()["n"] == 0:
+            c.executemany(
+                "INSERT OR IGNORE INTO md_satuan VALUES(?,?)",
+                [("PCS", "Pieces"), ("MTR", "Meter"), ("LBR", "Lembar"),
+                 ("RIM", "Rim"), ("BOX", "Box"), ("SET", "Set")],
+            )
+            c.executemany("INSERT OR IGNORE INTO md_kategori VALUES(?,?,1)",
+                          [("C001", "Bahan Cetak"), ("C002", "Jasa"), ("C003", "Sparepart")])
+            c.executemany("INSERT OR IGNORE INTO md_kelompok VALUES(?,?,1)",
+                          [("K001", "Bahan"), ("K002", "Hasil Produksi")])
+            c.execute("INSERT OR IGNORE INTO md_user VALUES('admin','Administrator',?,1,1,1)",
+                      (hashlib.md5("admin123".encode()).hexdigest(),))
+            c.execute("INSERT OR IGNORE INTO md_karyawan VALUES('K001','Kasir Percetakan','Kasir',1)")
+            c.commit()
+
+    # ---------- eksekusi ----------
+    def execute(self, sql, args=()):
+        """Jalankan SQL ?-placeholder; kembalikan list[dict]. Untuk PG, konversi %s."""
+        if _USE_PG:
+            sql_pg = sql.replace("?", "%s")
+            conn = self._pgconnect()
+            try:
+                cur = conn.cursor(cursor_factory=self._extras.RealDictCursor)
+                cur.execute(sql_pg, args)
+                if cur.description:
+                    rows = [dict(r) for r in cur.fetchall()]
+                else:
+                    rows = []
+                conn.commit()
+                return rows
+            finally:
+                conn.close()
+        cur = self.conn.execute(sql, args)
+        if cur.description:
+            rows = [dict(r) for r in cur.fetchall()]
+        else:
+            rows = []
+        self.conn.commit()
+        return rows
+
+    def executescript_tx(self, statements):
+        """Jalankan beberapa (sql,args) dalam satu transaksi terbaik-untuk-kita.
+
+        SQLite: satu koneksi -> commit sekali di akhir.
+        Postgres: satu koneksi -> commit sekali (all-or-nothing).
+        """
+        if _USE_PG:
+            conn = self._pgconnect()
+            try:
+                cur = conn.cursor()
+                for sql, args in statements:
+                    cur.execute(sql.replace("?", "%s"), args)
+                conn.commit()
+            finally:
+                conn.close()
+        else:
+            try:
+                for sql, args in statements:
+                    self.conn.execute(sql, args)
+                self.conn.commit()
+            except Exception:
+                self.conn.rollback()
+                raise
+
+    def fetchone(self, sql, args=()):
+        rows = self.execute(sql, args)
+        return rows[0] if rows else None
+
+    def fetchall(self, sql, args=()):
+        return self.execute(sql, args)
+
+    def pragma_fields(self, tbl):
+        if _USE_PG:
+            rows = self.execute(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name=? ORDER BY ordinal_position", (tbl,))
+            return [r["column_name"] for r in rows]
+        return [f[1] for f in self.conn.execute(f"PRAGMA table_info({tbl})")]
+
+    def upsert(self, sql, args=()):
+        """INSERT OR REPLACE (SQLite) / ON CONFLICT DO UPDATE (Postgres)."""
+        if _USE_PG:
+            # ubah "INSERT OR REPLACE INTO t(cols) VALUES(...)" -> ON CONFLICT DO NOTHING lalu UPDATE terpisah di caller bila perlu
+            # Pendekatan aman: coba insert; bila conflict, update via caller terpisah.
+            raise NotImplementedError("upsert PG handled by caller")
+        self.execute(sql, args)
+
+
+def get_db():
+    return DB()
+
+
+def log_stmt(keterangan):
+    now = datetime.now()
+    return ("INSERT INTO app_log(tgl,jam,keterangan) VALUES(?,?,?)",
+            (now.strftime("%Y-%m-%d"), now.strftime("%H:%M:%S"), keterangan))
+
+
+def jmul(qs, key, default=""):
+    v = qs.get(key, [default])
+    return v[0] if v else default
+
+
+# ---------------- handler (dipanggil Vercel & lokal) ----------------
+
+def handle(method, path, query_string="", body=None):
+    """Return (status, content_type, bytes)."""
+    qs = parse_qs(query_string or "")
+    parsed_path = urlparse(path).path
+    db = get_db()
+    try:
+        if method == "GET" and parsed_path in ("/", "/index.html"):
+            p = os.path.join(BASE, "public", "index.html")
+            # di Vercel, public/ disajikan sebagai static; fallback baca file bila ada
+            if os.path.exists(p):
+                data = open(p, "rb").read()
+                return 200, "text/html; charset=utf-8", data
+            return 200, "text/html; charset=utf-8", b"<h1>Percetakan</h1>"
+
+        m = re.match(r"^/cetak/(.+)$", parsed_path)
+        if m and method == "GET":
+            return cetak(db, m.group(1))
+
+        if parsed_path == "/api/health" and method == "GET":
+            return _json({"ok": True, "app": "Percetakan",
+                          "db": "supabase-postgres" if _USE_PG else "sqlite-lokal",
+                          "supabase_url_set": bool(os.environ.get("SUPABASE_URL"))})
+
+        if parsed_path == "/api/dashboard" and method == "GET":
+            return _json(dashboard(db))
+
+        if parsed_path == "/api/barang" and method == "GET":
+            return _json(list_barang(db))
+
+        if parsed_path == "/api/pelanggan" and method == "GET":
+            return _json(list_pelanggan(db))
+
+        if parsed_path == "/api/pemasok" and method == "GET":
+            return _json(db.fetchall("SELECT * FROM md_pemasok LIMIT 500"))
+
+        if parsed_path == "/api/transaksi" and method == "GET":
+            return _json(get_transaksi(db, qs))
+
+        if parsed_path == "/api/laporan" and method == "GET":
+            return _json(laporan(db))
+
+        if parsed_path == "/api/transaksi" and method == "POST":
+            return post_transaksi(db, body or {})
+
+        if parsed_path == "/api/barang" and method == "POST":
+            return post_barang(db, body or {})
+
+        if parsed_path == "/api/pelanggan" and method == "POST":
+            return post_pelanggan(db, body or {})
+
+        if parsed_path == "/api/import" and method == "POST":
+            return do_import(db, body or {})
+
+        return _json({"error": "not found"}, 404)
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return _json({"error": str(e)}, 500)
+
+
+def _json(obj, code=200):
+    return code, "application/json; charset=utf-8", json.dumps(obj, ensure_ascii=False, default=str).encode()
+
+
+def _today():
+    return date.today().isoformat()
+
+
+def dashboard(db):
+    today = _today()
+    def satu(sql, args=(), key="n", alt="s"):
+        r = db.fetchone(sql, args) or {}
+        return r.get(key, r.get(alt, 0))
+    terakhir = db.fetchall(
+        "SELECT t.notrans,t.tgltrans,t.total,t.status,t.kodepelanggan,p.nama AS nama_pelanggan "
+        "FROM transaksi t LEFT JOIN md_pelanggan p ON p.kode=t.kodepelanggan "
+        "ORDER BY t.tgltrans DESC, t.notrans DESC LIMIT 10")
+    return {
+        "trans_hari_ini": satu("SELECT COUNT(*) n FROM transaksi WHERE tgltrans=?", (today,)),
+        "omzet_hari_ini": satu("SELECT COALESCE(SUM(total),0) s FROM transaksi WHERE tgltrans=?", (today,), alt="s"),
+        "total_barang": satu("SELECT COUNT(*) n FROM md_barang"),
+        "total_pelanggan": satu("SELECT COUNT(*) n FROM md_pelanggan"),
+        "piutang": satu("SELECT COALESCE(SUM(sisa),0) s FROM tr_kartu_piutang WHERE status<>'LUNAS'", alt="s"),
+        "piutang_count": satu("SELECT COUNT(*) n FROM tr_kartu_piutang WHERE status<>'LUNAS'"),
+        "terakhir": terakhir,
+    }
+
+
+def list_barang(db):
+    return db.fetchall(
+        "SELECT *, (COALESCE(stok_awal,0)+COALESCE(stok_masuk,0)-COALESCE(stok_keluar,0)+COALESCE(stok_opname,0)) AS stok_akhir "
+        "FROM md_barang ORDER BY nama LIMIT 500")
+
+
+def list_pelanggan(db):
+    return db.fetchall("SELECT * FROM md_pelanggan ORDER BY nama LIMIT 500")
+
+
+def get_transaksi(db, qs):
+    nid = jmul(qs, "id", "")
+    if nid:
+        t = db.fetchone("SELECT * FROM transaksi WHERE notrans=?", (nid,))
+        if not t:
+            return {"error": "not found"}
+        d = db.fetchall("SELECT * FROM transaksi_detil WHERE notrans=? ORDER BY id", (nid,))
+        return {**t, "detil": d}
+    return db.fetchall("SELECT * FROM transaksi ORDER BY tgltrans DESC, notrans DESC LIMIT 200")
+
+
+def laporan(db):
+    per = db.fetchall(
+        "SELECT tgltrans AS tgl, COUNT(*) jml, COALESCE(SUM(total),0) omzet "
+        "FROM transaksi GROUP BY tgltrans ORDER BY tgltrans DESC LIMIT 30")
+    ter = db.fetchall(
+        "SELECT d.kodebarang, b.nama AS namabarang, COALESCE(SUM(d.jmljual),0) qty, COALESCE(SUM(d.subtotal),0) nilai "
+        "FROM transaksi_detil d LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+        "GROUP BY d.kodebarang, b.nama ORDER BY qty DESC LIMIT 20")
+    return {"per_hari": per, "terlaris": ter}
+
+
+def cetak(db, notrans):
+    t = db.fetchone("SELECT * FROM transaksi WHERE notrans=?", (notrans,))
+    if not t:
+        return 404, "text/html; charset=utf-8", b"<h1>Transaksi tidak ditemukan</h1>"
+    p = db.fetchone("SELECT * FROM md_pelanggan WHERE kode=?", (t.get("kodepelanggan") or "",)) or {}
+    d = db.fetchall("SELECT * FROM transaksi_detil WHERE notrans=? ORDER BY id", (notrans,))
+    rows = "".join(
+        f"<tr><td>{H2.escape(str(x.get('namapesanan') or ''))}</td><td>{x.get('jmljual')}</td>"
+        f"<td>{H2.escape(str(x.get('satuanjual') or ''))}</td><td>{float(x.get('hrg_terjual') or 0):,.0f}</td></tr>"
+        for x in d)
+    html = f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Faktur {H2.escape(notrans)}</title>
+<style>body{{font-family:Arial;margin:24px;color:#111}} h1{{margin:0}} .mut{{color:#555}} table{{width:100%;border-collapse:collapse}} th,td{{border-bottom:1px solid #ddd;padding:6px}} @media print{{button{{display:none}}}}</style></head><body>
+<h1>Percetakan</h1><p class="mut">Faktur {H2.escape(notrans)} — {H2.escape(str(t.get('tgltrans')))}</p>
+<p>Pelanggan: <b>{H2.escape(str(p.get('nama') or t.get('kodepelanggan') or '-'))}</b><br>{H2.escape(str(p.get('alamat') or ''))} {H2.escape(str(p.get('kota') or ''))}</p>
+<table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Subtotal</th></tr>{rows}</table>
+<p>Jasa desain: {float(t.get('jasadesain') or 0):,.0f} &nbsp; Biaya lain: {float(t.get('biayalain') or 0):,.0f}</p><h3>Total: Rp {float(t.get('total') or 0):,.0f}</h3>
+<button onclick="window.print()">Cetak</button></body></html>"""
+    return 200, "text/html; charset=utf-8", html.encode()
+
+
+def post_transaksi(db, body):
+    detil = body.get("detil") or []
+    if not detil:
+        return _json({"error": "detil kosong"}, 400)
+    today = _today()
+    row = db.fetchone("SELECT COUNT(*) n FROM transaksi WHERE tgltrans=?", (today,)) or {"n": 0}
+    n = int(row.get("n") or 0)
+    notrans = body.get("notrans") or f"TRX{today.replace('-', '')}-{n + 1:04d}"
+    jasa = float(body.get("jasadesain") or 0)
+    lain = float(body.get("biayalain") or 0)
+    disk = float(body.get("diskon") or 0)
+    total = sum(float(x.get("subtotal") or 0) for x in detil) + jasa + lain - disk
+
+    stmts = [(
+        "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,kembalian,status,tglorder,tglestimasi) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        (notrans, body.get("tgltrans") or today, body.get("jns", "JUAL"),
+         body.get("kodepelanggan", ""), body.get("kodekaryawan", "K001"),
+         body.get("kodesales", ""), body.get("catatan", ""), jasa, lain, disk, total,
+         body.get("bayar", 0), body.get("kembalian", 0), body.get("status", "SELESAI"),
+         body.get("tglorder", ""), body.get("tglestimasi", "")),
+    )]
+    for x in detil:
+        stmts.append((
+            "INSERT INTO transaksi_detil(notrans,kodebarang,namapesanan,satuanjual,jmljual,panjang,lebar,hrg_beli,hrg_jual,hrg_terjual,subtotal) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (notrans, x.get("kodebarang", ""), x.get("namapesanan", ""), x.get("satuanjual", "PCS"),
+             float(x.get("jmljual") or 0), float(x.get("panjang") or 0), float(x.get("lebar") or 0),
+             float(x.get("hrg_beli") or 0), float(x.get("hrg_jual") or 0),
+             float(x.get("hrg_terjual") or 0), float(x.get("subtotal") or 0)),
+        ))
+        stmts.append((
+            "UPDATE md_barang SET stok_keluar=COALESCE(stok_keluar,0)+? WHERE kode=?",
+            (float(x.get("jmljual") or 0), x.get("kodebarang", "")),
+        ))
+    stmts.append(log_stmt(f"Transaksi {notrans} total {total}"))
+    db.executescript_tx(stmts)
+    return _json({"ok": True, "notrans": notrans, "total": total}, 201)
+
+
+def _upsert_row(db, tbl, cols, vals, pk="kode"):
+    """Upsert generik: SQLite INSERT OR REPLACE; Postgres INSERT ... ON CONFLICT."""
+    ph = ",".join("?" * len(cols))
+    collist = ",".join(cols)
+    if _USE_PG:
+        updates = ",".join(f"{c}=EXCLUDED.{c}" for c in cols if c != pk)
+        sql = (f"INSERT INTO {tbl}({collist}) VALUES({ph}) "
+               f"ON CONFLICT ({pk}) DO UPDATE SET {updates}" if updates else
+               f"INSERT INTO {tbl}({collist}) VALUES({ph}) ON CONFLICT ({pk}) DO NOTHING")
+        db.execute(sql, vals)
+    else:
+        db.execute(f"INSERT OR REPLACE INTO {tbl}({collist}) VALUES({ph})", vals)
+
+
+def post_barang(db, body):
+    cols = ["kode", "nama", "kodesatuan", "kodekategori", "kodekelompok", "hrg_beli", "hrg_jual",
+            "stok_awal", "stok_masuk", "stok_keluar", "stok_opname", "stok_min", "stok_max",
+            "panjang", "lebar", "aktif"]
+    vals = (body.get("kode", ""), body.get("nama", ""), body.get("kodesatuan", "PCS"),
+            body.get("kodekategori", ""), body.get("kodekelompok", ""),
+            float(body.get("hrg_beli") or 0), float(body.get("hrg_jual") or 0),
+            float(body.get("stok_awal") or 0), float(body.get("stok_masuk") or 0),
+            float(body.get("stok_keluar") or 0), float(body.get("stok_opname") or 0),
+            float(body.get("stok_min") or 0), float(body.get("stok_max") or 0),
+            float(body.get("panjang") or 0), float(body.get("lebar") or 0), 1)
+    _upsert_row(db, "md_barang", cols, vals)
+    db.execute(*log_stmt(f"Barang {body.get('kode', '')}"))
+    return _json({"ok": True}, 201)
+
+
+def post_pelanggan(db, body):
+    cols = ["kode", "nama", "alamat", "kota", "provinsi", "telp1", "telp2", "email", "min_beli", "aktif"]
+    vals = (body.get("kode", ""), body.get("nama", ""), body.get("alamat", ""), body.get("kota", ""),
+            body.get("provinsi", ""), body.get("telp1", ""), body.get("telp2", ""),
+            body.get("email", ""), float(body.get("min_beli") or 0), 1)
+    _upsert_row(db, "md_pelanggan", cols, vals)
+    db.execute(*log_stmt(f"Pelanggan {body.get('kode', '')}"))
+    return _json({"ok": True}, 201)
+
+
+def do_import(db, body):
+    """Import data_live.json (di folder BASE) ke DB aktif."""
+    p = os.path.join(BASE, "data_live.json")
+    if not os.path.exists(p):
+        return _json({"error": "data_live.json belum ada di server. Taruh file hasil ekspor Firebird di folder aplikasi.",
+                      "path": p}, 404)
+    data = json.load(open(p, encoding="utf-8"))
+    mapping = {
+        "md_barang": ["kode", "nama", "kodesatuan", "kodekategori", "kodekelompok", "hrg_beli", "hrg_jual",
+                      "stok_awal", "stok_masuk", "stok_keluar", "stok_opname", "stok_min", "stok_max",
+                      "panjang", "lebar"],
+        "md_pelanggan": ["kode", "nama", "alamat", "kota", "provinsi", "telp1", "telp2", "email", "min_beli"],
+        "md_pemasok": ["kode", "nama", "alamat", "kota", "provinsi", "telp1", "email"],
+        "md_karyawan": ["kode", "nama", "jabatan"],
+    }
+    norm = lambda s: re.sub(r"[^a-z0-9]", "", str(s).lower())
+    counts = {}
+    for tbl, cols in mapping.items():
+        rows = data.get(tbl) or data.get(tbl.upper()) or []
+        if not rows:
+            continue
+        fields = db.pragma_fields(tbl)
+        use = [c for c in cols if c in fields]
+        if not use or "kode" not in use:
+            continue
+        n = 0
+        for r in rows:
+            rmap = {norm(k): v for k, v in r.items()}
+            vals = []
+            for col in use:
+                v = rmap.get(norm(col), "" if col == "nama" else 0)
+                vals.append(v)
+            _upsert_row(db, tbl, use, tuple(vals))
+            n += 1
+        counts[tbl] = n
+    db.execute(*log_stmt(f"Import data_live.json {counts}"))
+    return _json({"ok": True, "imported": counts})
+
+
+# ---------------- entrypoints ----------------
+
+def handler(event, context=None):
+    """Entry point kompatibel Vercel Python runtime bila dipakai sebagai function."""
+    # Vercel Python memakai BaseHTTPRequestHandler (lihat class percetakan_api di bawah);
+    # fungsi ini dipakai bila runtime memanggilnya langsung.
+    method = event.get("httpMethod", "GET") if isinstance(event, dict) else "GET"
+    path = event.get("path", "/") if isinstance(event, dict) else "/"
+    qs = event.get("queryStringParameters") or {} if isinstance(event, dict) else {}
+    body = None
+    if isinstance(event, dict) and event.get("body"):
+        try:
+            body = json.loads(event["body"])
+        except Exception:
+            body = {}
+    query_string = "&".join(f"{k}={v}" for k, v in qs.items()) if qs else ""
+    status, ctype, data = handle(method, path, query_string, body)
+    return {"statusCode": status, "headers": {"Content-Type": ctype}, "body": data.decode("utf-8", "ignore")}
+
+
+# Vercel Python Serverless: file di api/*.py diekspos sebagai function yang
+# menerima BaseHTTPRequestHandler subclass bernama `handler` bila runtime
+# mendeteksinya; cara paling aman adalah WSGI-ish handler di bawah.
+# File ini di-deploy sebagai api/index.py — lihat vercel.json rewrites.
+from http.server import BaseHTTPRequestHandler
+
+
+class percetakan_api(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *a):
+        pass
+
+    def _dispatch(self, method):
+        parsed = urlparse(self.path)
+        length = int(self.headers.get("Content-Length", 0) or 0)
+        raw = self.rfile.read(length) if length else b""
+        body = None
+        if raw:
+            try:
+                body = json.loads(raw.decode("utf-8", "ignore"))
+            except Exception:
+                body = {}
+        status, ctype, data = handle(method, parsed.path, parsed.query, body)
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self._dispatch("GET")
+
+    def do_POST(self):
+        self._dispatch("POST")
+
+
+# alias agar Vercel benar-benar memanggilnya
+handler = percetakan_api

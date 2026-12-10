@@ -1,0 +1,22 @@
+# dependencies
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# secrets — JANGAN commit
+.env
+.env.local
+
+# database lokal (SQLite dev)
+api/percetakan_local.db
+api/*.db
+*.db
+
+# vercel / supabase lokal
+.vercel/
+supabase/.temp/
+
+# data pelanggan live (jangan commit ke publik) — hapus baris ini bila repo privat
+data_live.json
+api/data_live.json
