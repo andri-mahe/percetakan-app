@@ -1,38 +1,46 @@
 <!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Percetakan — POS Web</title>
 <style>
+*{box-sizing:border-box}
 body{font-family:Segoe UI,Arial,sans-serif;margin:0;background:#f4f6f9;color:#1c2733}
-header{background:#0f3d5c;color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center}
+header{background:#0f3d5c;color:#fff;padding:14px 20px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 header h1{font-size:20px;margin:0} header small{opacity:.8}
 nav{display:flex;gap:8px;flex-wrap:wrap;padding:12px 20px;background:#fff;border-bottom:1px solid #e2e8f0}
 nav button{border:1px solid #cbd5e1;background:#fff;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:600}
 nav button.on{background:#0f3d5c;color:#fff}
-main{padding:16px 20px;max-width:1200px;margin:auto}
-.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:16px}
+main{padding:16px 16px 32px;max-width:1200px;margin:auto}
+.card{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:16px;overflow:hidden}
 table{width:100%;border-collapse:collapse;font-size:14px} th,td{border-bottom:1px solid #eef2f7;padding:7px 8px;text-align:left}
-th{background:#f1f5f9} input,select,textarea{padding:8px;border:1px solid #cbd5e1;border-radius:8px;width:100%}
+th{background:#f1f5f9} input,select,textarea{padding:8px;border:1px solid #cbd5e1;border-radius:8px;width:100%;max-width:100%;font:inherit}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .btn{background:#0f766e;color:#fff;border:0;padding:9px 16px;border-radius:8px;cursor:pointer;font-weight:700}
 .btn2{background:#e2e8f0;border:0;padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:700}
+.btn-teal{background:#0f766e;color:#fff;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:700;white-space:nowrap}
+.btn2-teal{background:#e2e8f0;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:700;white-space:nowrap}
 .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
 .kpi .box{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px}.kpi b{font-size:22px;display:block}
 .hidden{display:none} .err{color:#b91c1c;font-weight:700}
-label{display:block;font-size:13px;font-weight:600;margin-bottom:4px}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
+.hint{font-size:12.5px;color:#0f766e;margin:5px 0 0;min-height:16px}
+.sec{font-size:15px;margin:18px 0 8px;padding-top:14px;border-top:1px solid #eef2f7}
+.sec:first-of-type{border-top:0;padding-top:0;margin-top:4px}
+.g12{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;align-items:start}
+.c3{grid-column:span 3}.c4{grid-column:span 4}.c5{grid-column:span 5}.c6{grid-column:span 6}.c8{grid-column:span 8}.c12{grid-column:span 12}
+.c2{grid-column:span 2}
+@media(max-width:900px){.c3,.c4,.c5,.c6,.c8{grid-column:span 6}.c2{grid-column:span 3}}
+@media(max-width:560px){.c3,.c4,.c5,.c6,.c8,.c2{grid-column:span 12} main{padding:12px 10px 24px}}
 .field{min-width:0}
-.field input,.field select{min-width:0}
-.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
-.row3{display:grid;grid-template-columns:1.2fr .8fr 1fr;gap:12px;align-items:start}
-.row4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;align-items:start}
-.rownums{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;align-items:start}
-@media(max-width:900px){.row2,.row3{grid-template-columns:1fr}.row4{grid-template-columns:1fr 1fr}.rownums{grid-template-columns:1fr 1fr 1fr}}
-@media(max-width:520px){.row4,.rownums{grid-template-columns:1fr}}
-.tblwrap{overflow-x:auto}
-.tblwrap table{min-width:560px}
-.mini{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
-.mini input{flex:1 1 160px;min-width:0}
-.mini select{flex:0 1 120px;min-width:0}
-.hint{font-size:12.5px;color:#0f766e;margin:4px 0 0}
-.btnlink{background:none;border:0;color:#0f766e;font-weight:700;cursor:pointer;padding:4px 2px;font-size:13px;text-decoration:underline}
+.tblwrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.tblwrap table{min-width:600px}
+.totbar{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:baseline;background:#f1f5f9;border-radius:10px;padding:10px 14px;margin-top:10px}
+.totbar b{white-space:nowrap}
+.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.addbox{border:1px dashed #cbd5e1;border-radius:10px;padding:12px;margin-top:10px;background:#fbfcfe}
+.addbox .mini{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch}
+.addbox .mini input{flex:1 1 170px;min-width:0;width:auto}
+.addbox .mini select{flex:0 0 110px;width:auto}
+.addbox .mini button{flex:0 0 auto}
+.btnlink{background:none;border:0;color:#0f766e;font-weight:700;cursor:pointer;padding:6px 2px;font-size:13px;text-decoration:underline}
 @media print{header,nav,#msg{display:none!important} body{background:#fff} main{max-width:none} .card{border:0;box-shadow:none} button{display:none!important}}
 </style></head><body>
 <header><div><h1>🖨️ Percetakan</h1><small>Aplikasi Kasir &amp; Laporan Percetakan</small></div><div id="jam"></div></header>
@@ -89,42 +97,63 @@ async function kasir(){
  const b=br.data;
  const today=new Date().toISOString().slice(0,10);
  window._pelanggan=p||[];
- $('#page').innerHTML='<div class="card"><h3>Transaksi Penjualan (SPK / Faktur)</h3>'
- // --- Baris 1: tanggal + jasa/biaya ---
- +'<div class="row4">'
- +`<div class="field"><label>Tanggal</label><input id="t_tgl" type="date" value="${today}"></div>`
- +'<div class="field"><label>Jasa Desain (Rp)</label><input id="t_jasa" type="number" value="0" step="any" oninput="renderCart()"></div>'
- +'<div class="field"><label>Biaya Lain (Rp)</label><input id="t_lain" type="number" value="0" step="any" oninput="renderCart()"></div>'
- +'<div class="field"><label>&nbsp;</label><p class="hint" id="t_infoJumlah"></p></div>'
+ $('#page').innerHTML='<div class="card"><h3 style="margin:2px 0 0">Transaksi Penjualan (SPK / Faktur)</h3>'
+ // --- Header transaksi ---
+ +'<h4 class="sec">Tanggal &amp; biaya tambahan</h4><div class="g12">'
+ +`<div class="field c3"><label>Tanggal</label><input id="t_tgl" type="date" value="${today}"></div>`
+ +'<div class="field c4"><label>Jasa Desain (Rp)</label><input id="t_jasa" type="number" value="0" step="any" oninput="renderCart()"></div>'
+ +'<div class="field c4"><label>Biaya Lain (Rp)</label><input id="t_lain" type="number" value="0" step="any" oninput="renderCart()"></div>'
+ +'<div class="field c12" style="margin-top:-4px"><p class="hint" id="t_infoJumlah"></p></div>'
  +'</div>'
- // --- Baris 2: cari + pilih pelanggan, tambah pelanggan baru ---
- +'<h4 style="margin:16px 0 6px">Pelanggan</h4><div class="row3">'
- +'<div class="field"><label>Cari pelanggan (nama / kode)</label><input id="t_cari_pel" placeholder="ketik untuk menyaring..." oninput="filterPelanggan(this.value)"></div>'
- +'<div class="field"><label>Pelanggan terpilih</label><select id="t_pel" onchange="pilihPelangganInfo()"></select><p class="hint" id="t_infoPel"></p></div>'
- +'<div class="field"><label>Tambah pelanggan baru</label><div class="mini"><input id="np_nama" placeholder="Nama pelanggan baru"><input id="np_telp" placeholder="Telepon (opsional)"><button class="btn" onclick="tambahPelangganBaru()">+ Simpan</button></div><p class="hint" id="np_hasil"></p></div>'
+ // --- Pelanggan: cari + pilih (tambah baru = panel toggle) ---
+ +'<h4 class="sec">Pelanggan</h4><div class="g12">'
+ +'<div class="field c6"><label>Cari pelanggan (nama / kode)</label><input id="t_cari_pel" placeholder="Ketik nama/kode untuk menyaring..." oninput="filterPelanggan(this.value)"></div>'
+ +'<div class="field c6"><label>Pelanggan terpilih</label><select id="t_pel" onchange="pilihPelangganInfo()"></select><p class="hint" id="t_infoPel"></p></div>'
  +'</div>'
- // --- Baris 3: cari + pilih barang, tambah barang baru ---
- +'<h4 style="margin:16px 0 6px">Tambah item</h4><div class="row3">'
- +'<div class="field"><label>Cari barang (nama / kode)</label><input id="t_cari_brg" placeholder="ketik untuk menyaring..." oninput="filterBarang(this.value)"></div>'
- +'<div class="field"><label>Barang terpilih</label><select id="t_brg" onchange="pilihBarang()"></select><p class="hint" id="t_pratinjau"></p></div>'
- +'<div class="field"><label>Tambah barang baru</label><div class="mini"><input id="nb_nama" placeholder="Nama barang baru"><select id="nb_satuan"><option>PCS</option><option>MTR</option><option>LBR</option><option>RIM</option><option>BOX</option><option>SET</option></select><input id="nb_harga" type="number" value="0" step="any" placeholder="Harga jual"><button class="btn" onclick="tambahBarangBaru()">+ Simpan</button></div><p class="hint" id="nb_hasil"></p></div>'
+ +'<button type="button" class="btnlink" onclick="toggleBox(\'boxPel\')">+ Tambah pelanggan baru</button>'
+ +'<div id="boxPel" class="addbox hidden"><label>Pelanggan baru</label><div class="mini">'
+ +'<input id="np_nama" placeholder="Nama pelanggan baru *"><input id="np_telp" placeholder="Telepon (opsional)">'
+ +'<button type="button" class="btn-teal" onclick="tambahPelangganBaru()">Simpan pelanggan</button>'
+ +'<button type="button" class="btn2-teal" onclick="toggleBox(\'boxPel\',true)">Batal</button></div>'
+ +'<p class="hint" id="np_hasil"></p></div>'
+ // --- Barang: cari + pilih (tambah baru = panel toggle) ---
+ +'<h4 class="sec">Tambah item</h4><div class="g12">'
+ +'<div class="field c6"><label>Cari barang (nama / kode)</label><input id="t_cari_brg" placeholder="Ketik nama/kode untuk menyaring..." oninput="filterBarang(this.value)"></div>'
+ +'<div class="field c6"><label>Barang terpilih</label><select id="t_brg" onchange="pilihBarang()"></select><p class="hint" id="t_pratinjau"></p></div>'
  +'</div>'
- // --- Baris 4: angka item ---
- +'<div class="rownums" style="margin-top:12px">'
- +'<div class="field"><label>Nama pesanan</label><input id="t_pesanan" placeholder="mis. Cetak banner 3x1"></div>'
- +'<div class="field"><label>Jumlah</label><input id="t_jml" type="number" value="1" step="any" oninput="pratinjauItem()"></div>'
- +'<div class="field"><label>Panjang (m)</label><input id="t_pj" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
- +'<div class="field"><label>Lebar (m)</label><input id="t_lb" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
- +'<div class="field"><label>Harga jual satuan (Rp)</label><input id="t_hrg" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
- +'<div class="field"><label>&nbsp;</label><button class="btn" style="width:100%" onclick="addCart()">+ Tambah ke keranjang</button></div>'
+ +'<button type="button" class="btnlink" onclick="toggleBox(\'boxBrg\')">+ Tambah barang baru</button>'
+ +'<div id="boxBrg" class="addbox hidden"><label>Barang baru</label><div class="mini">'
+ +'<input id="nb_nama" placeholder="Nama barang baru *">'
+ +'<select id="nb_satuan"><option>PCS</option><option>MTR</option><option>LBR</option><option>RIM</option><option>BOX</option><option>SET</option></select>'
+ +'<input id="nb_harga" type="number" value="0" step="any" placeholder="Harga jual (Rp)">'
+ +'<button type="button" class="btn-teal" onclick="tambahBarangBaru()">Simpan barang</button>'
+ +'<button type="button" class="btn2-teal" onclick="toggleBox(\'boxBrg\',true)">Batal</button></div>'
+ +'<p class="hint" id="nb_hasil"></p></div>'
+ // --- Angka item ---
+ +'<div class="g12" style="margin-top:14px">'
+ +'<div class="field c4"><label>Nama pesanan</label><input id="t_pesanan" placeholder="mis. Cetak banner 3x1"></div>'
+ +'<div class="field c2"><label>Jumlah</label><input id="t_jml" type="number" value="1" step="any" oninput="pratinjauItem()"></div>'
+ +'<div class="field c2"><label>Panjang (m)</label><input id="t_pj" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
+ +'<div class="field c2"><label>Lebar (m)</label><input id="t_lb" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
+ +'<div class="field c2"><label>Harga jual satuan (Rp)</label><input id="t_hrg" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
  +'</div>'
  +'<p class="hint" id="t_pratinjauItem"></p>'
+ +'<div class="actions"><button type="button" class="btn" onclick="addCart()">+ Tambah ke keranjang</button></div>'
+ +'<h4 class="sec">Keranjang</h4>'
  +'<div id="cartBox"></div>'
- +'<p><button class="btn2" onclick="renderCart()">Hitung ulang</button> <button class="btn" onclick="simpanTransaksi()">Simpan Transaksi</button></p>'
+ +'<div class="actions"><button type="button" class="btn2" onclick="renderCart()">Hitung ulang</button> <button type="button" class="btn" onclick="simpanTransaksi()">Simpan Transaksi</button></div>'
  +'<div id="hasil"></div></div>';
  window._barang=b; cart=[];
  renderPelangganOptions(''); renderBarangOptions('');
  pilihBarang(); pilihPelangganInfo(); renderCart(); pratinjauItem();
+}
+function toggleBox(id,forceClose){
+ const el=document.getElementById(id); if(!el)return;
+ if(forceClose===true){el.classList.add('hidden');return}
+ el.classList.toggle('hidden');
+ if(!el.classList.contains('hidden')){
+  const f=el.querySelector('input'); if(f)f.focus();
+ }
 }
 function _lblPel(x){return esc(x.nama)+' ('+esc(x.kode)+')'}
 function renderPelangganOptions(q){
@@ -158,6 +187,7 @@ async function tambahPelangganBaru(){
   pilihPelangganInfo();
   if(out)out.textContent='✅ Tersimpan: '+nama+' ('+r.kode+'), langsung terpilih.';
   const n=$('#np_nama'),t=$('#np_telp'); if(n)n.value=''; if(t)t.value='';
+  setTimeout(()=>toggleBox('boxPel',true),800);
  }catch(e){if(out)out.textContent='Gagal: '+e.message}
 }
 function _lblBrg(x){return esc(x.nama)+' — '+rp(x.hrg_jual)}
@@ -188,6 +218,7 @@ async function tambahBarangBaru(){
   pilihBarang(); pratinjauItem();
   if(out)out.textContent='✅ Tersimpan: '+nama+' ('+r.kode+') Rp '+rp(harga)+', langsung terpilih.';
   const n=$('#nb_nama'); if(n)n.value='';
+  setTimeout(()=>toggleBox('boxBrg',true),800);
  }catch(e){if(out)out.textContent='Gagal: '+e.message}
 }
 function pilihBarang(){
@@ -222,8 +253,8 @@ function renderCart(){
  const subBrg=cart.reduce((a,c)=>a+c.subtotal,0);
  let tot=subBrg+jasa+lain;
  $('#cartBox').innerHTML='<div class="tblwrap"><table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Harga</th><th>Subtotal</th><th></th></tr>'
- +(cart.length?cart.map((c,i)=>`<tr><td>${esc(c.namapesanan)}<br><small>${esc(c.kodebarang)}</small></td><td>${c.jmljual}</td><td>${esc(c.satuanjual)}</td><td>${rp(c.hrg_terjual/c.jmljual||0)}</td><td><b>${rp(c.subtotal)}</b></td><td><button onclick="cart.splice(${i},1);renderCart()">hapus</button></td></tr>`).join(''):'<tr><td colspan="6">Keranjang kosong — tambah item di atas.</td></tr>')
- +'</table></div><p>Penjualan barang: <b>'+rp(subBrg)+'</b> + Jasa desain: <b>'+rp(jasa)+'</b> + Biaya lain: <b>'+rp(lain)+'</b> = <b>Total (item + jasa desain + biaya lain): '+rp(tot)+'</b></p>';
+ +(cart.length?cart.map((c,i)=>`<tr><td>${esc(c.namapesanan)}<br><small>${esc(c.kodebarang)}</small></td><td>${c.jmljual}</td><td>${esc(c.satuanjual)}</td><td>${rp(c.hrg_terjual/c.jmljual||0)}</td><td><b>${rp(c.subtotal)}</b></td><td><button type="button" class="btn2" onclick="cart.splice(${i},1);renderCart()">hapus</button></td></tr>`).join(''):'<tr><td colspan="6">Keranjang kosong — tambah item di atas.</td></tr>')
+ +'</table></div><div class="totbar"><span>Penjualan barang: <b>'+rp(subBrg)+'</b></span><span>Jasa desain: <b>'+rp(jasa)+'</b></span><span>Biaya lain: <b>'+rp(lain)+'</b></span><span>Total (item + jasa desain + biaya lain): <b>'+rp(tot)+'</b></span></div>';
 }
 async function simpanTransaksi(){
  if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
