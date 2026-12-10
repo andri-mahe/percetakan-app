@@ -17,6 +17,22 @@ th{background:#f1f5f9} input,select,textarea{padding:8px;border:1px solid #cbd5e
 .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
 .kpi .box{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px}.kpi b{font-size:22px;display:block}
 .hidden{display:none} .err{color:#b91c1c;font-weight:700}
+label{display:block;font-size:13px;font-weight:600;margin-bottom:4px}
+.field{min-width:0}
+.field input,.field select{min-width:0}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px;align-items:start}
+.row3{display:grid;grid-template-columns:1.2fr .8fr 1fr;gap:12px;align-items:start}
+.row4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;align-items:start}
+.rownums{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;align-items:start}
+@media(max-width:900px){.row2,.row3{grid-template-columns:1fr}.row4{grid-template-columns:1fr 1fr}.rownums{grid-template-columns:1fr 1fr 1fr}}
+@media(max-width:520px){.row4,.rownums{grid-template-columns:1fr}}
+.tblwrap{overflow-x:auto}
+.tblwrap table{min-width:560px}
+.mini{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+.mini input{flex:1 1 160px;min-width:0}
+.mini select{flex:0 1 120px;min-width:0}
+.hint{font-size:12.5px;color:#0f766e;margin:4px 0 0}
+.btnlink{background:none;border:0;color:#0f766e;font-weight:700;cursor:pointer;padding:4px 2px;font-size:13px;text-decoration:underline}
 @media print{header,nav,#msg{display:none!important} body{background:#fff} main{max-width:none} .card{border:0;box-shadow:none} button{display:none!important}}
 </style></head><body>
 <header><div><h1>🖨️ Percetakan</h1><small>Aplikasi Kasir &amp; Laporan Percetakan</small></div><div id="jam"></div></header>
@@ -69,54 +85,151 @@ async function dash(){
 }
 let cart=[];
 async function kasir(){
- const [br,p]=await Promise.all([fetchBarangPage(1,500,_brgQ||''),apiGet('/api/pelanggan')]);
+ const [br,p]=await Promise.all([fetchBarangPage(1,500,''),apiGet('/api/pelanggan')]);
  const b=br.data;
  const today=new Date().toISOString().slice(0,10);
- $('#page').innerHTML='<div class="card"><h3>Transaksi Penjualan (SPK / Faktur)</h3><div class="grid">'
- +`<div><label>Tanggal</label><input id="t_tgl" type="date" value="${today}"></div>`
- +`<div><label>Pelanggan</label><select id="t_pel">${p.map(x=>`<option value="${esc(x.kode)}">${esc(x.nama)} (${esc(x.kode)})</option>`).join('')}</select></div>`
- +`<div><label>Jasa Desain (Rp)</label><input id="t_jasa" type="number" value="0"></div>`
- +`<div><label>Biaya Lain (Rp)</label><input id="t_lain" type="number" value="0"></div></div>`
- +'<h4>Tambah item</h4><div class="grid"><div><label>Barang</label><select id="t_brg" onchange="pilihBarang()">'+b.map(x=>`<option value="${esc(x.kode)}">${esc(x.nama)} — ${rp(x.hrg_jual)}</option>`).join('')+'</select></div>'
- +'<div><label>Nama pesanan</label><input id="t_pesanan" placeholder="mis. Cetak banner 3x1"></div>'
- +'<div><label>Jumlah</label><input id="t_jml" type="number" value="1" step="any"></div>'
- +'<div><label>Panjang</label><input id="t_panjang" type="number" value="0" step="any"></div>'
- +'<div><label>Lebar</label><input id="t_lebar" type="number" value="0" step="any"></div>'
- +'<div><label>Harga jual satuan</label><input id="t_hrg" type="number" value="0"></div></div>'
- +'<p id="t_pratinjau" class="mut"></p>'
- +'<p><button class="btn" onclick="addCart()">+ Tambah ke keranjang</button></p>'
+ window._pelanggan=p||[];
+ $('#page').innerHTML='<div class="card"><h3>Transaksi Penjualan (SPK / Faktur)</h3>'
+ // --- Baris 1: tanggal + jasa/biaya ---
+ +'<div class="row4">'
+ +`<div class="field"><label>Tanggal</label><input id="t_tgl" type="date" value="${today}"></div>`
+ +'<div class="field"><label>Jasa Desain (Rp)</label><input id="t_jasa" type="number" value="0" step="any" oninput="renderCart()"></div>'
+ +'<div class="field"><label>Biaya Lain (Rp)</label><input id="t_lain" type="number" value="0" step="any" oninput="renderCart()"></div>'
+ +'<div class="field"><label>&nbsp;</label><p class="hint" id="t_infoJumlah"></p></div>'
+ +'</div>'
+ // --- Baris 2: cari + pilih pelanggan, tambah pelanggan baru ---
+ +'<h4 style="margin:16px 0 6px">Pelanggan</h4><div class="row3">'
+ +'<div class="field"><label>Cari pelanggan (nama / kode)</label><input id="t_cari_pel" placeholder="ketik untuk menyaring..." oninput="filterPelanggan(this.value)"></div>'
+ +'<div class="field"><label>Pelanggan terpilih</label><select id="t_pel" onchange="pilihPelangganInfo()"></select><p class="hint" id="t_infoPel"></p></div>'
+ +'<div class="field"><label>Tambah pelanggan baru</label><div class="mini"><input id="np_nama" placeholder="Nama pelanggan baru"><input id="np_telp" placeholder="Telepon (opsional)"><button class="btn" onclick="tambahPelangganBaru()">+ Simpan</button></div><p class="hint" id="np_hasil"></p></div>'
+ +'</div>'
+ // --- Baris 3: cari + pilih barang, tambah barang baru ---
+ +'<h4 style="margin:16px 0 6px">Tambah item</h4><div class="row3">'
+ +'<div class="field"><label>Cari barang (nama / kode)</label><input id="t_cari_brg" placeholder="ketik untuk menyaring..." oninput="filterBarang(this.value)"></div>'
+ +'<div class="field"><label>Barang terpilih</label><select id="t_brg" onchange="pilihBarang()"></select><p class="hint" id="t_pratinjau"></p></div>'
+ +'<div class="field"><label>Tambah barang baru</label><div class="mini"><input id="nb_nama" placeholder="Nama barang baru"><select id="nb_satuan"><option>PCS</option><option>MTR</option><option>LBR</option><option>RIM</option><option>BOX</option><option>SET</option></select><input id="nb_harga" type="number" value="0" step="any" placeholder="Harga jual"><button class="btn" onclick="tambahBarangBaru()">+ Simpan</button></div><p class="hint" id="nb_hasil"></p></div>'
+ +'</div>'
+ // --- Baris 4: angka item ---
+ +'<div class="rownums" style="margin-top:12px">'
+ +'<div class="field"><label>Nama pesanan</label><input id="t_pesanan" placeholder="mis. Cetak banner 3x1"></div>'
+ +'<div class="field"><label>Jumlah</label><input id="t_jml" type="number" value="1" step="any" oninput="pratinjauItem()"></div>'
+ +'<div class="field"><label>Panjang (m)</label><input id="t_pj" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
+ +'<div class="field"><label>Lebar (m)</label><input id="t_lb" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
+ +'<div class="field"><label>Harga jual satuan (Rp)</label><input id="t_hrg" type="number" value="0" step="any" oninput="pratinjauItem()"></div>'
+ +'<div class="field"><label>&nbsp;</label><button class="btn" style="width:100%" onclick="addCart()">+ Tambah ke keranjang</button></div>'
+ +'</div>'
+ +'<p class="hint" id="t_pratinjauItem"></p>'
  +'<div id="cartBox"></div>'
  +'<p><button class="btn2" onclick="renderCart()">Hitung ulang</button> <button class="btn" onclick="simpanTransaksi()">Simpan Transaksi</button></p>'
  +'<div id="hasil"></div></div>';
- window._barang=b; cart=[]; renderCart(); pilihBarang();
+ window._barang=b; cart=[];
+ renderPelangganOptions(''); renderBarangOptions('');
+ pilihBarang(); pilihPelangganInfo(); renderCart(); pratinjauItem();
+}
+function _lblPel(x){return esc(x.nama)+' ('+esc(x.kode)+')'}
+function renderPelangganOptions(q){
+ const sel=$('#t_pel'); if(!sel)return;
+ const prev=sel.value;
+ const qq=(q||'').trim().toLowerCase();
+ const list=(window._pelanggan||[]).filter(x=>!qq||(_lblPel(x).toLowerCase().includes(qq)));
+ sel.innerHTML=list.map(x=>`<option value="${esc(x.kode)}">${_lblPel(x)}</option>`).join('');
+ if(list.some(x=>x.kode===prev))sel.value=prev;
+ else if(!sel.value&&list.length)sel.value=list[0].kode;
+ const info=$('#t_infoJumlah'); if(info)info.textContent=list.length+' pelanggan tampil'+(qq?' (saringan: '+qq+')':'');
+}
+function filterPelanggan(q){renderPelangganOptions(q||'');pilihPelangganInfo();}
+function pilihPelangganInfo(){
+ const sel=$('#t_pel'); const el=$('#t_infoPel'); if(!sel||!el)return;
+ const x=(window._pelanggan||[]).find(v=>v.kode===sel.value);
+ el.textContent=x?('Terpilih: '+x.nama+' ('+x.kode+')'):'Belum dipilih — cari atau tambah pelanggan baru.';
+}
+async function tambahPelangganBaru(){
+ const nama=($('#np_nama')?.value||'').trim(); const telp=($('#np_telp')?.value||'').trim();
+ const out=$('#np_hasil');
+ if(!nama){if(out)out.textContent='Nama pelanggan wajib diisi.';return}
+ try{
+  const r=await api('POST','/api/pelanggan',{nama,telp1:telp});
+  invalidateCache();
+  const p2=await apiGet('/api/pelanggan');
+  window._pelanggan=p2||[];
+  const cari=$('#t_cari_pel'); if(cari)cari.value='';
+  renderPelangganOptions('');
+  const sel=$('#t_pel'); if(sel)sel.value=r.kode;
+  pilihPelangganInfo();
+  if(out)out.textContent='✅ Tersimpan: '+nama+' ('+r.kode+'), langsung terpilih.';
+  const n=$('#np_nama'),t=$('#np_telp'); if(n)n.value=''; if(t)t.value='';
+ }catch(e){if(out)out.textContent='Gagal: '+e.message}
+}
+function _lblBrg(x){return esc(x.nama)+' — '+rp(x.hrg_jual)}
+function renderBarangOptions(q){
+ const sel=$('#t_brg'); if(!sel)return;
+ const prev=sel.value;
+ const qq=(q||'').trim().toLowerCase();
+ const list=(window._barang||[]).filter(x=>!qq||(_lblBrg(x).toLowerCase().includes(qq)||(x.kode||'').toLowerCase().includes(qq)));
+ sel.innerHTML=list.map(x=>`<option value="${esc(x.kode)}">${_lblBrg(x)}</option>`).join('');
+ if(list.some(x=>x.kode===prev))sel.value=prev;
+ else if(!sel.value&&list.length)sel.value=list[0].kode;
+}
+function filterBarang(q){renderBarangOptions(q||'');pilihBarang();pratinjauItem();}
+async function tambahBarangBaru(){
+ const nama=($('#nb_nama')?.value||'').trim();
+ const satuan=$('#nb_satuan')?.value||'PCS';
+ const harga=parseFloat($('#nb_harga')?.value||0);
+ const out=$('#nb_hasil');
+ if(!nama){if(out)out.textContent='Nama barang wajib diisi.';return}
+ try{
+  const r=await api('POST','/api/barang',{nama,kodesatuan:satuan,hrg_jual:harga});
+  invalidateCache();
+  const br2=await fetchBarangPage(1,500,'');
+  window._barang=br2.data||[];
+  const cari=$('#t_cari_brg'); if(cari)cari.value='';
+  renderBarangOptions('');
+  const sel=$('#t_brg'); if(sel)sel.value=r.kode;
+  pilihBarang(); pratinjauItem();
+  if(out)out.textContent='✅ Tersimpan: '+nama+' ('+r.kode+') Rp '+rp(harga)+', langsung terpilih.';
+  const n=$('#nb_nama'); if(n)n.value='';
+ }catch(e){if(out)out.textContent='Gagal: '+e.message}
 }
 function pilihBarang(){
  // Harga otomatis muncul dari master barang (hrg_jual) begitu barang dipilih.
  // User tetap bisa menimpa manual di kolom Harga; kosong = pakai harga master.
  const x=(window._barang||[]).find(v=>v.kode===$('#t_brg')?.value);
- const h=$('#t_hrg'); if(h) h.value=x?x.hrg_jual:0;
- const p=$('#t_pesanan'); if(p&&!p.value&&x) p.value=x.nama;
- const s=$('#t_sat'); if(s&&x) s.textContent=x.kodesatuan||'';
- const pr=$('#t_pratinjau'); if(pr&&x) pr.textContent='Harga master: '+rp(x.hrg_jual)+' / '+esc(x.kodesatuan||'satuan');
+ const h=$('#t_hrg'); if(h)h.value=x?x.hrg_jual:0;
+ const p=$('#t_pesanan'); if(p&&!p.value&&x)p.value=x.nama;
+ const pr=$('#t_pratinjau'); if(pr)pr.textContent=x?('Harga master: '+rp(x.hrg_jual)+' / '+(x.kodesatuan||'satuan')):'Belum ada barang terpilih — cari atau tambah barang baru.';
+}
+function pratinjauItem(){
+ const el=$('#t_pratinjauItem'); if(!el)return;
+ const x=(window._barang||[]).find(v=>v.kode===$('#t_brg')?.value); if(!x){el.textContent='';return}
+ const jml=parseFloat($('#t_jml')?.value||1), pj=parseFloat($('#t_pj')?.value||0), lb=parseFloat($('#t_lb')?.value||0);
+ let hrg=parseFloat($('#t_hrg')?.value||0); if(!hrg)hrg=x.hrg_jual;
+ let jmlEf=jml; if(pj>0&&lb>0&&x.kodesatuan==='MTR')jmlEf=jml*pj*lb;
+ const sub=hrg*jmlEf;
+ el.textContent='Pratinjau: '+jmlEf+' x '+rp(hrg)+' = '+rp(sub)+(pj>0&&lb>0?(' (panjang×lebar='+pj+'×'+lb+')'):'');
 }
 function addCart(){
- const sel=$('#t_brg'); const x=window._barang.find(v=>v.kode===sel.value); if(!x)return;
- const jml=parseFloat($('#t_jml').value||1), pj=parseFloat($('#t_panjang').value||0), lb=parseFloat($('#t_lebar').value||0);
- let hrg=parseFloat($('#t_hrg').value||0); if(!hrg)hrg=x.hrg_jual;
+ const sel=$('#t_brg'); const x=window._barang.find(v=>v.kode===sel.value);
+ if(!x){$('#hasil').innerHTML='<p class="err">Pilih barang dulu (atau tambah barang baru).</p>';return}
+ const jml=parseFloat($('#t_jml')?.value||1), pj=parseFloat($('#t_pj')?.value||0), lb=parseFloat($('#t_lb')?.value||0);
+ let hrg=parseFloat($('#t_hrg')?.value||0); if(!hrg)hrg=x.hrg_jual;
  let jmlEf=jml; if(pj>0&&lb>0&&x.kodesatuan==='MTR') jmlEf=jml*pj*lb;
- cart.push({kodebarang:x.kode,namapesanan:$('#t_pesanan').value||x.nama,satuanjual:x.kodesatuan,jmljual:jmlEf,panjang:pj,lebar:lb,hrg_beli:x.hrg_beli,hrg_jual:hrg,hrg_terjual:hrg*jmlEf,subtotal:hrg*jmlEf});
+ cart.push({kodebarang:x.kode,namapesanan:($('#t_pesanan')?.value||x.nama),satuanjual:x.kodesatuan,jmljual:jmlEf,panjang:pj,lebar:lb,hrg_beli:x.hrg_beli,hrg_jual:hrg,hrg_terjual:hrg*jmlEf,subtotal:hrg*jmlEf});
  renderCart();
+ const tj=$('#t_jml'); if(tj)tj.value=1;
 }
 function renderCart(){
  const jasa=parseFloat($('#t_jasa')?.value||0), lain=parseFloat($('#t_lain')?.value||0);
- let tot=cart.reduce((a,c)=>a+c.subtotal,0)+jasa+lain;
- $('#cartBox').innerHTML='<table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Harga</th><th>Subtotal</th><th></th></tr>'
- +cart.map((c,i)=>`<tr><td>${esc(c.namapesanan)}<br><small>${esc(c.kodebarang)}</small></td><td>${c.jmljual}</td><td>${esc(c.satuanjual)}</td><td>${rp(c.hrg_terjual/c.jmljual||0)}</td><td>${rp(c.subtotal)}</td><td><button onclick="cart.splice(${i},1);renderCart()">hapus</button></td></tr>`).join('')
- +`</table><p>Penjualan barang: ${rp(cart.reduce((a,c)=>a+c.subtotal,0))} + Jasa desain: ${rp(jasa)} + Biaya lain: ${rp(lain)} = <b>Total (item + jasa desain + biaya lain): ${rp(tot)}</b></p>`;
+ const subBrg=cart.reduce((a,c)=>a+c.subtotal,0);
+ let tot=subBrg+jasa+lain;
+ $('#cartBox').innerHTML='<div class="tblwrap"><table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Harga</th><th>Subtotal</th><th></th></tr>'
+ +(cart.length?cart.map((c,i)=>`<tr><td>${esc(c.namapesanan)}<br><small>${esc(c.kodebarang)}</small></td><td>${c.jmljual}</td><td>${esc(c.satuanjual)}</td><td>${rp(c.hrg_terjual/c.jmljual||0)}</td><td><b>${rp(c.subtotal)}</b></td><td><button onclick="cart.splice(${i},1);renderCart()">hapus</button></td></tr>`).join(''):'<tr><td colspan="6">Keranjang kosong — tambah item di atas.</td></tr>')
+ +'</table></div><p>Penjualan barang: <b>'+rp(subBrg)+'</b> + Jasa desain: <b>'+rp(jasa)+'</b> + Biaya lain: <b>'+rp(lain)+'</b> = <b>Total (item + jasa desain + biaya lain): '+rp(tot)+'</b></p>';
 }
 async function simpanTransaksi(){
  if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
- const body={tgltrans:$('#t_tgl').value,kodepelanggan:$('#t_pel').value,jasadesain:parseFloat($('#t_jasa').value||0),biayalain:parseFloat($('#t_lain').value||0),detil:cart};
+ const pel=$('#t_pel')?.value||'';
+ if(!pel){$('#hasil').innerHTML='<p class="err">Pilih pelanggan dulu (atau tambah pelanggan baru).</p>';return}
+ const body={tgltrans:$('#t_tgl').value,kodepelanggan:pel,jasadesain:parseFloat($('#t_jasa')?.value||0),biayalain:parseFloat($('#t_lain')?.value||0),detil:cart};
  const r=await api('POST','/api/transaksi',body);
  invalidateCache();
  $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/api/cetak?id='+encodeURIComponent(r.notrans)+'" target="_blank">Cetak faktur</a></div>';

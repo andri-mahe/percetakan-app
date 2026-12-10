@@ -594,15 +594,40 @@ def post_barang(db, body):
     return _json({"ok": True, "kode": kode, "hrg_jual": float(vals[6])}, 201)
 
 
+def _generate_kode_pelanggan(db):
+    """Kode otomatis CUST### dari nomor terbesar yang sudah ada (sama seperti barang)."""
+    row = db.fetchone(
+        "SELECT MAX(CAST(SUBSTR(kode,5) AS INTEGER)) n FROM md_pelanggan WHERE kode LIKE ?", ("CUST%",)) or {}
+    try:
+        n = int(row.get("n") or 0)
+    except Exception:
+        n = 0
+    while True:
+        n += 1
+        kode = f"CUST{n:03d}"
+        if not db.fetchone("SELECT kode FROM md_pelanggan WHERE kode=?", (kode,)):
+            return kode
+
+
 def post_pelanggan(db, body):
+    nama = str(body.get("nama") or "").strip()
+    if not nama:
+        return _json({"error": "nama pelanggan wajib diisi"}, 400)
+    # Kode otomatis bila dikosongkan (mis. tambah pelanggan baru dari Kasir).
+    kode = str(body.get("kode") or "").strip().upper() or _generate_kode_pelanggan(db)
+    existing = db.fetchone("SELECT * FROM md_pelanggan WHERE kode=?", (kode,)) or {}
     cols = ["kode", "nama", "alamat", "kota", "provinsi", "telp1", "telp2", "email", "min_beli", "aktif"]
-    vals = (body.get("kode", ""), body.get("nama", ""), body.get("alamat", ""), body.get("kota", ""),
-            body.get("provinsi", ""), body.get("telp1", ""), body.get("telp2", ""),
-            body.get("email", ""), float(body.get("min_beli") or 0), 1)
+
+    def _txt(key):
+        return str(body.get(key) or ((existing.get(key) if key in body else (existing.get(key) or "")) or ""))
+
+    vals = (kode, nama, _txt("alamat"), _txt("kota"), _txt("provinsi"),
+            _txt("telp1"), _txt("telp2"), _txt("email"),
+            float(body["min_beli"]) if body.get("min_beli") not in (None, "") else float(existing.get("min_beli") or 0), 1)
     _upsert_row(db, "md_pelanggan", cols, vals)
-    db.execute(*log_stmt(f"Pelanggan {body.get('kode', '')}"))
+    db.execute(*log_stmt(f"Pelanggan {kode}"))
     db.commit()  # PG: execute() tidak commit per query lagi (lihat DB.execute)
-    return _json({"ok": True}, 201)
+    return _json({"ok": True, "kode": kode}, 201)
 
 
 def do_import(db, body):
