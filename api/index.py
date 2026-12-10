@@ -410,14 +410,9 @@ def laporan(db, qs=None):
     gabungan = (_q("gabungan") or "").strip() in ("1", "true", "True")
     if bulan_q and re.fullmatch(r"\d{4}-\d{2}", bulan_q):
         dari = bulan_q + "-01"
-        # hari terakhir bulan: samakan 31, filter <= sampai aman (tgltrans format YYYY-MM-DD)
         y, mo = int(bulan_q[:4]), int(bulan_q[5:7])
-        if mo == 12:
-            nm, ny = 1, y + 1
-        else:
-            nm, ny = mo + 1, y
         import calendar as _cal
-        sampai = f"{ny:04d}-{nm:02d}-{_cal.monthrange(ny, nm)[1]:02d}"
+        sampai = f"{y:04d}-{mo:02d}-{_cal.monthrange(y, mo)[1]:02d}"
     # Validasi ringan: hanya terima format tanggal yang masuk akal, selain itu abaikan.
     if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", dari or ""):
         dari = ""
