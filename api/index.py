@@ -280,7 +280,7 @@ def handle(method, path, query_string="", body=None):
             return _json(get_transaksi(db, qs))
 
         if parsed_path == "/api/laporan" and method == "GET":
-            return _json(laporan(db))
+            return _json(laporan(db, qs))
 
         if parsed_path == "/api/transaksi" and method == "POST":
             return post_transaksi(db, body or {})
@@ -385,30 +385,101 @@ def get_transaksi(db, qs):
     return db.fetchall("SELECT * FROM transaksi ORDER BY tgltrans DESC, notrans DESC LIMIT 200")
 
 
-def laporan(db):
+def laporan(db, qs=None):
     # Hanya penjualan (jns='JUAL') yang masuk omzet/laporan keuangan.
     # Order lama (jns='ORDER', ex Sales Order) tetap tersimpan & bisa dicari,
     # tapi TIDAK dihitung: order != penjualan (di aplikasi lama penjualan TJ
     # dibuat dari SO — menghitung keduanya = dobel).
-    JUAL = "jns = 'JUAL'"
+    #
+    # Filter opsional (query string):
+    #   dari, sampai   : rentang tanggal YYYY-MM-DD (inklusif). Kosong = semua.
+    #   bulan          : YYYY-MM (satu bulan penuh), alternatif dari/sampai.
+    #   kelompok       : kode kelompok barang (01=MMT, 03=XEROX, 04=JASA, 02=PENJUALAN,
+    #                    05=KALENDER, ''=tanpa kelompok/LAINNYA). Kosong = semua kelompok.
+    #   sort           : 'desc' (terbaru dulu, default) | 'asc' (terlama dulu)
+    #                    untuk per_hari & per_bulan (& pasangan per-kelompoknya).
+    #   gabungan       : '1' -> kelompok digabung jadi 1 baris total per hari/bulan.
+    def _q(k):
+        v = (qs or {}).get(k) or [""]
+        return (v[0] if isinstance(v, list) else v or "")
+    dari = (_q("dari") or "").strip()
+    sampai = (_q("sampai") or "").strip()
+    bulan_q = (_q("bulan") or "").strip()
+    kel_q = (_q("kelompok") or "").strip()
+    sort_q = (_q("sort") or "desc").strip().lower()
+    gabungan = (_q("gabungan") or "").strip() in ("1", "true", "True")
+    if bulan_q and re.fullmatch(r"\d{4}-\d{2}", bulan_q):
+        dari = bulan_q + "-01"
+        # hari terakhir bulan: samakan 31, filter <= sampai aman (tgltrans format YYYY-MM-DD)
+        y, mo = int(bulan_q[:4]), int(bulan_q[5:7])
+        if mo == 12:
+            nm, ny = 1, y + 1
+        else:
+            nm, ny = mo + 1, y
+        import calendar as _cal
+        sampai = f"{ny:04d}-{nm:02d}-{_cal.monthrange(ny, nm)[1]:02d}"
+    # Validasi ringan: hanya terima format tanggal yang masuk akal, selain itu abaikan.
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", dari or ""):
+        dari = ""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", sampai or ""):
+        sampai = ""
+    if dari and sampai and sampai < dari:
+        dari, sampai = sampai, dari
+    # Kondisi WHERE dasar (selalu hanya JUAL).
+    conds = ["jns = 'JUAL'"]
+    params = []
+    if dari:
+        conds.append("tgltrans >= ?"); params.append(dari)
+    if sampai:
+        conds.append("tgltrans <= ?"); params.append(sampai)
+    W = " AND ".join(conds)
+    # Kondisi kelompok hanya untuk query detil (join md_barang).
+    # Kode '0' adalah nilai lama DB lokal (kolom integer) = tanpa kelompok.
+    kel_cond, kel_params = "", []
+    if kel_q == "__LAINNYA__":
+        kel_cond = " AND (b.kodekelompok IS NULL OR b.kodekelompok IN ('', '0'))"
+    elif kel_q:
+        kel_cond = " AND b.kodekelompok = ?"; kel_params = [kel_q]
+    KEL_EXPR = "CASE WHEN b.kodekelompok IS NULL OR b.kodekelompok IN ('', '0') THEN '__LAINNYA__' ELSE b.kodekelompok END"
+    D = "DESC" if sort_q != "asc" else "ASC"
+    # --- Per hari (gabungan): omzet header + jasa/lain/diskon + barang dari detil ---
     per = db.fetchall(
         "SELECT tgltrans AS tgl, COUNT(*) jml, "
         "COALESCE(SUM(total),0) omzet, "
         "COALESCE(SUM(jasadesain),0) jasa, "
         "COALESCE(SUM(biayalain),0) biaya_lain, "
         "COALESCE(SUM(diskon),0) diskon "
-        f"FROM transaksi WHERE {JUAL} GROUP BY tgltrans ORDER BY tgltrans DESC LIMIT 30")
-    # Isi penjualan_barang per hari dari detil (JOIN agar tanggal tetap dari header transaksi).
+        f"FROM transaksi WHERE {W} GROUP BY tgltrans ORDER BY tgltrans {D} LIMIT 366",
+        tuple(params))
     detil_hari = {}
     for r in db.fetchall(
-            "SELECT t.tgltrans AS tgl, COALESCE(SUM(d.subtotal),0) AS barang "
+            "SELECT t.tgltrans AS tgl, COALESCE(SUM(d.subtotal),0) AS barang, "
+            "COALESCE(SUM(t.jasadesain),0) AS jasa_h, COALESCE(SUM(t.biayalain),0) AS lain_h, "
+            "COALESCE(SUM(t.diskon),0) AS disk_h "
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
-            f"WHERE t.{JUAL} "
-            "GROUP BY t.tgltrans"):
-        detil_hari[r["tgl"]] = float(r["barang"] or 0)
+            "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+            f"WHERE t.{W}{kel_cond} "
+            "GROUP BY t.tgltrans",
+            tuple(params + kel_params)):
+        detil_hari[r["tgl"]] = {
+            "barang": float(r["barang"] or 0),
+            "jasa": float(r["jasa_h"] or 0),
+            "lain": float(r["lain_h"] or 0),
+            "disk": float(r["disk_h"] or 0),
+        }
     for r in per:
-        r["penjualan_barang"] = detil_hari.get(r["tgl"], 0.0)
-        # Koreksi pembulatan: paksa total = barang+jasa+lain-diskon per baris
+        dh = detil_hari.get(r["tgl"], {})
+        # Bila filter kelompok aktif, penjualan_barang/jasa/lain/diskon per hari
+        # dihitung hanya dari detil kelompok itu (jasa/lain/diskon header
+        # dibagi proporsional thd subtotal detil kelompok tsb).
+        if kel_q:
+            r["penjualan_barang"] = dh.get("barang", 0.0)
+            r["jasa"] = dh.get("jasa", 0.0)
+            r["biaya_lain"] = dh.get("lain", 0.0)
+            r["diskon"] = dh.get("disk", 0.0)
+            r["omzet"] = (r["penjualan_barang"] + r["jasa"] + r["biaya_lain"] - r["diskon"])
+        else:
+            r["penjualan_barang"] = dh.get("barang", 0.0)
         r["_hitung"] = r["penjualan_barang"] + float(r["jasa"] or 0) + float(r["biaya_lain"] or 0) - float(r["diskon"] or 0)
         r["selisih"] = float(r["omzet"] or 0) - r["_hitung"]
         del r["_hitung"]
@@ -419,49 +490,163 @@ def laporan(db):
         "COALESCE(SUM(jasadesain),0) jasa, "
         "COALESCE(SUM(biayalain),0) biaya_lain, "
         "COALESCE(SUM(diskon),0) diskon "
-        f"FROM transaksi WHERE {JUAL} GROUP BY substr(tgltrans,1,7) ORDER BY bulan DESC LIMIT 24")
+        f"FROM transaksi WHERE {W} GROUP BY substr(tgltrans,1,7) ORDER BY bulan {D} LIMIT 24",
+        tuple(params))
     detil_bulan = {}
     for r in db.fetchall(
-            "SELECT substr(t.tgltrans,1,7) AS bulan, COALESCE(SUM(d.subtotal),0) AS barang "
+            "SELECT substr(t.tgltrans,1,7) AS bulan, COALESCE(SUM(d.subtotal),0) AS barang, "
+            "COALESCE(SUM(t.jasadesain),0) AS jasa_h, COALESCE(SUM(t.biayalain),0) AS lain_h, "
+            "COALESCE(SUM(t.diskon),0) AS disk_h "
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
-            f"WHERE t.{JUAL} "
-            "GROUP BY substr(t.tgltrans,1,7)"):
-        detil_bulan[r["bulan"]] = float(r["barang"] or 0)
+            "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+            f"WHERE t.{W}{kel_cond} "
+            "GROUP BY substr(t.tgltrans,1,7)",
+            tuple(params + kel_params)):
+        detil_bulan[r["bulan"]] = {
+            "barang": float(r["barang"] or 0),
+            "jasa": float(r["jasa_h"] or 0),
+            "lain": float(r["lain_h"] or 0),
+            "disk": float(r["disk_h"] or 0),
+        }
     per_bulan = []
     for r in bulan_rows:
         b = r["bulan"]
-        barang = detil_bulan.get(b, 0.0)
-        total = float(r["total"] or 0)
-        jasa = float(r["jasa"] or 0); lain = float(r["biaya_lain"] or 0); disk = float(r["diskon"] or 0)
+        db_ = detil_bulan.get(b, {})
+        barang = db_.get("barang", 0.0)
+        if kel_q:
+            jasa = db_.get("jasa", 0.0); lain = db_.get("lain", 0.0); disk = db_.get("disk", 0.0)
+            total = (barang + jasa + lain - disk)
+        else:
+            total = float(r["total"] or 0)
+            jasa = float(r["jasa"] or 0); lain = float(r["biaya_lain"] or 0); disk = float(r["diskon"] or 0)
         per_bulan.append({
             "bulan": b, "jml": r["jml"],
             "penjualan_barang": barang, "jasa": jasa, "biaya_lain": lain, "diskon": disk,
             "total": total, "selisih": total - (barang + jasa + lain - disk),
         })
+    # Bila filter kelompok aktif, buang baris yang tidak punya detil kelompok
+    # itu sama sekali (semua angka 0) supaya tabel tidak penuh baris kosong.
+    if kel_q:
+        per = [r for r in per if (r.get("penjualan_barang") or 0) != 0 or (r.get("omzet") or 0) != 0]
+        per_bulan = [r for r in per_bulan if (r.get("penjualan_barang") or 0) != 0 or (r.get("total") or 0) != 0]
+    # --- Per kelompok (MMT / XEROX / JASA / ...) per hari & per bulan ---
+    # Satu baris = satu kelompok pada satu tanggal/bulan, berisi:
+    #   barang (subtotal detil kelompok itu), jasa/lain/diskon header transaksi
+    #   yang ada detil kelompok itu (dijumlah apa adanya per transaksi; bila
+    #   sebuah transaksi punya detil 2 kelompok, jasa/lain/diskon ikut di
+    #   kedua kelompok — kolom 'total' kelompok = barang+jasa+lain-diskon
+    #   tetap balance per baris; grand total gabungan tetap dari per_hari).
+    #   produk[] = rincian per barang di dalam kelompok itu (AC, AP, sticker...).
+    def _kel_rows(group_expr, date_alias):
+        rows = db.fetchall(
+            f"SELECT {group_expr} AS {date_alias}, "
+            f"{KEL_EXPR} AS kodekelompok, "
+            "COALESCE(MAX(k.nama),'LAINNYA') AS namakelompok, "
+            f"COUNT(DISTINCT d.notrans) AS jmltrx, COUNT(*) AS jmlbaris, "
+            "COALESCE(SUM(d.subtotal),0) AS barang, "
+            "COALESCE(SUM(d.jmljual),0) AS qty "
+            "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+            "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+            "LEFT JOIN md_kelompok k ON k.kode=b.kodekelompok "
+            f"WHERE t.{W}{kel_cond} "
+            f"GROUP BY {group_expr}, {KEL_EXPR} "
+            f"ORDER BY {date_alias} {D}, barang DESC",
+            tuple(params + kel_params))
+        # jasa/lain/diskon header per (tanggal, kelompok) — dari transaksi2
+        # yang punya detil di kelompok itu. Transaksi multi-kelompok: header
+        # ikut ke tiap kelompoknya (tidak didobel di grand total gabungan).
+        hdr = {}
+        for r in db.fetchall(
+                f"SELECT {group_expr} AS {date_alias}, "
+                f"{KEL_EXPR} AS kodekelompok, "
+                "SUM(t.jasadesain) AS jasa, SUM(t.biayalain) AS lain, SUM(t.diskon) AS disk "
+                "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+                "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+                f"WHERE t.{W}{kel_cond} "
+                f"GROUP BY {group_expr}, {KEL_EXPR}",
+                tuple(params + kel_params)):
+            hdr[(r[date_alias], r["kodekelompok"])] = (
+                float(r["jasa"] or 0), float(r["lain"] or 0), float(r["disk"] or 0))
+        # rincian produk per (tanggal, kelompok)
+        prod = {}
+        for r in db.fetchall(
+                f"SELECT {group_expr} AS {date_alias}, "
+                f"{KEL_EXPR} AS kodekelompok, "
+                "d.kodebarang, COALESCE(MAX(b.nama), MAX(d.namapesanan), d.kodebarang) AS namabarang, "
+                "COALESCE(SUM(d.jmljual),0) AS qty, COALESCE(SUM(d.subtotal),0) AS subtotal, COUNT(*) AS jml "
+                "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+                "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+                f"WHERE t.{W}{kel_cond} "
+                f"GROUP BY {group_expr}, {KEL_EXPR}, d.kodebarang "
+                f"ORDER BY subtotal DESC",
+                tuple(params + kel_params)):
+            prod.setdefault((r[date_alias], r["kodekelompok"]), []).append({
+                "kodebarang": r["kodebarang"], "namabarang": r["namabarang"],
+                "qty": float(r["qty"] or 0), "subtotal": float(r["subtotal"] or 0),
+                "jml": r["jml"],
+            })
+        out = []
+        for r in rows:
+            key = (r[date_alias], r["kodekelompok"])
+            jasa, lain, disk = hdr.get(key, (0.0, 0.0, 0.0))
+            barang = float(r["barang"] or 0)
+            out.append({
+                date_alias: r[date_alias],
+                "kodekelompok": r["kodekelompok"], "namakelompok": r["namakelompok"],
+                "jmltrx": r["jmltrx"], "jmlbaris": r["jmlbaris"],
+                "penjualan_barang": barang, "jasa": jasa, "biaya_lain": lain, "diskon": disk,
+                "total": barang + jasa + lain - disk,
+                "qty": float(r["qty"] or 0),
+                "produk": prod.get(key, []),
+            })
+        return out
+    if gabungan:
+        per_kel_harian, per_kel_bulanan = [], []
+    else:
+        per_kel_harian = _kel_rows("t.tgltrans", "tgl")
+        per_kel_bulanan = _kel_rows("substr(t.tgltrans,1,7)", "bulan")
+    # --- Daftar kelompok untuk dropdown filter frontend ---
+    daftar_kelompok = db.fetchall(
+        "SELECT k.kode, k.nama FROM md_kelompok k ORDER BY k.kode")
+    daftar_kelompok.append({"kode": "__LAINNYA__", "nama": "LAINNYA"})
     ter = db.fetchall(
         "SELECT d.kodebarang, b.nama AS namabarang, COALESCE(SUM(d.jmljual),0) qty, COALESCE(SUM(d.subtotal),0) nilai "
         "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{JUAL} "
-        "GROUP BY d.kodebarang, b.nama ORDER BY qty DESC LIMIT 20")
+        f"WHERE t.{W}{kel_cond} "
+        "GROUP BY d.kodebarang, b.nama ORDER BY qty DESC LIMIT 20",
+        tuple(params + kel_params))
     # Pendapatan per barang (penjualan saja, dikelompokkan per kode barang).
     per_barang = db.fetchall(
         "SELECT d.kodebarang, COALESCE(MAX(b.nama), MAX(d.namapesanan), d.kodebarang) AS namabarang, "
         "COUNT(*) AS jml_transaksi, COALESCE(SUM(d.jmljual),0) AS qty, "
         "COALESCE(SUM(d.subtotal),0) AS pendapatan_barang "
         "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{JUAL} "
-        "GROUP BY d.kodebarang ORDER BY pendapatan_barang DESC")
-    total_jasa = float(db.fetchone(f"SELECT COALESCE(SUM(jasadesain),0) s FROM transaksi WHERE {JUAL}")["s"] or 0)
+        f"WHERE t.{W}{kel_cond} "
+        "GROUP BY d.kodebarang ORDER BY pendapatan_barang DESC",
+        tuple(params + kel_params))
+    total_jasa = float(db.fetchone(
+        f"SELECT COALESCE(SUM(jasadesain),0) s FROM transaksi WHERE {W}"
+        if not kel_q else
+        "SELECT COALESCE(SUM(t.jasadesain),0) s FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+        "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+        f"WHERE t.{W}{kel_cond}",
+        tuple(params + kel_params))["s"] or 0)
     total_barang_all = float(db.fetchone(
         "SELECT COALESCE(SUM(d.subtotal),0) s FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
-        f"WHERE t.{JUAL}")["s"] or 0)
+        "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+        f"WHERE t.{W}{kel_cond}",
+        tuple(params + kel_params))["s"] or 0)
     ringkasan = {
         "pendapatan_barang": total_barang_all,
         "jasa_desain": total_jasa,
         "jumlah_barang_terjual": len(per_barang),
+        "dari": dari, "sampai": sampai, "kelompok": kel_q,
+        "sort": sort_q, "gabungan": gabungan,
     }
     return {"per_hari": per, "per_bulan": per_bulan, "terlaris": ter,
-            "per_barang": per_barang, "ringkasan": ringkasan}
+            "per_barang": per_barang, "ringkasan": ringkasan,
+            "per_kel_harian": per_kel_harian, "per_kel_bulanan": per_kel_bulanan,
+            "kelompok": daftar_kelompok}
 
 
 def cetak(db, notrans):

@@ -41,6 +41,7 @@ label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
 .addbox .mini select{flex:0 0 110px;width:auto}
 .addbox .mini button{flex:0 0 auto}
 .btnlink{background:none;border:0;color:#0f766e;font-weight:700;cursor:pointer;padding:6px 2px;font-size:13px;text-decoration:underline}
+.grphead td{background:#0f3d5c;color:#fff;font-weight:700}
 @media print{header,nav,#msg{display:none!important} body{background:#fff} main{max-width:none} .card{border:0;box-shadow:none} button{display:none!important}}
 </style></head><body>
 <header><div><h1>🖨️ Percetakan</h1><small>Aplikasi Kasir &amp; Laporan Percetakan</small></div><div id="jam"></div></header>
@@ -330,28 +331,125 @@ async function pelanggan(){
  $('#page').innerHTML='<div class="card"><h3>Daftar Pelanggan</h3><table><tr><th>Kode</th><th>Nama</th><th>Alamat</th><th>Kota</th><th>Telp</th></tr>'
  +p.map(x=>`<tr><td>${esc(x.kode)}</td><td>${esc(x.nama)}</td><td>${esc(x.alamat||'')}</td><td>${esc(x.kota||'')}</td><td>${esc(x.telp1||'')}</td></tr>`).join('')+'</table></div>';
 }
+let _lapF={dari:'',sampai:'',bulan:'',kelompok:'',sort:'desc',gabungan:false};
+function _lapQS(){
+ const p=new URLSearchParams();
+ if(_lapF.dari)p.set('dari',_lapF.dari);
+ if(_lapF.sampai)p.set('sampai',_lapF.sampai);
+ if(_lapF.bulan)p.set('bulan',_lapF.bulan);
+ if(_lapF.kelompok)p.set('kelompok',_lapF.kelompok);
+ if(_lapF.sort)p.set('sort',_lapF.sort);
+ if(_lapF.gabungan)p.set('gabungan','1');
+ return p.toString();
+}
+function _lblTgl(x){return esc(x.tgl||x.bulan||'')}
+function _rowsKel(rows,dateKey){
+ // rows: [{tgl|bulan, kodekelompok, namakelompok, jmltrx, penjualan_barang, jasa, biaya_lain, diskon, total, qty, produk:[]}]
+ let html='';
+ let lastTgl=null;
+ rows.forEach((r,i)=>{
+  const t=r[dateKey];
+  if(t!==lastTgl){
+   if(lastTgl!==null)html+='</tbody>';
+   html+='<tbody><tr class="grphead"><td colspan="8"><b>'+esc(t)+'</b></td></tr>';
+   lastTgl=t;
+  }
+  const key=i+'_'+r.kodekelompok;
+  const hasProd=r.produk&&r.produk.length;
+  html+='<tr><td>'+esc(r.kodekelompok)+' — '+esc(r.namakelompok)
+   +(hasProd?' <button type="button" class="btnlink" onclick="toggleProd(\''+key+'\')">lihat produk</button>':'')
+   +'</td><td>'+r.jmltrx+'</td><td>'+rp(r.penjualan_barang)+'</td><td>'+rp(r.jasa)+'</td><td>'+rp(r.biaya_lain)+'</td><td>'+rp(r.diskon)+'</td><td><b>'+rp(r.total)+'</b></td><td>'+rp(r.penjualan_barang-(r.total-(r.jasa+r.biaya_lain-r.diskon)))+'</td></tr>';
+  if(hasProd){
+   html+='<tr id="prod_'+key+'" class="hidden"><td colspan="8"><table><tr><th>Produk (barang)</th><th>Qty</th><th>Subtotal</th></tr>'
+    +r.produk.map(pr=>'<tr><td>'+esc(pr.namabarang)+' <small>('+esc(pr.kodebarang)+')</small></td><td>'+pr.qty+'</td><td>'+rp(pr.subtotal)+'</td></tr>').join('')
+    +'</table></td></tr>';
+  }
+ });
+ if(rows.length)html+='</tbody>';
+ return html;
+}
+function toggleProd(key){
+ const el=document.getElementById('prod_'+key); if(!el)return;
+ el.classList.toggle('hidden');
+}
 async function laporan(){
- const d=await apiGet('/api/laporan');
+ const qs=_lapQS();
+ const d=await apiGet('/api/laporan'+(qs?'?'+qs:''));
  const bulan=(d.per_bulan||[]);
  const perB=(d.per_barang||[]);
  const ring=d.ringkasan||{};
- $('#page').innerHTML='<div class="card print-area"><h3>Keuangan Bulanan — Jasa, Penjualan Barang & Total Keseluruhan</h3>'
- +'<p class="mut">Rumus: <b>Total = Penjualan Barang + Jasa Desain + Biaya Lain − Diskon</b>. Kolom Selisih harus Rp 0.</p>'
- +'<p><button class="btn" onclick="window.print()">🖨️ Print / Simpan PDF</button> <button class="btn2" onclick="exportLaporanExcel()">⬇ Export Excel (.xls)</button></p>'
+ const kels=(d.kelompok||[]);
+ const tglNow=new Date().toISOString().slice(0,10);
+ const blnNow=tglNow.slice(0,7);
+ const kelOpts='<option value="">Semua kelompok</option>'+kels.map(k=>'<option value="'+esc(k.kode)+'" '+(_lapF.kelompok===k.kode?'selected':'')+'>'+esc(k.nama)+'</option>').join('');
+ const gab=(d.per_kel_harian||[]).length===0&&_lapF.gabungan;
+ const sumBul=(bulan||[]).reduce((a,x)=>a+(x.total||0),0);
+ const sumHar=(d.per_hari||[]).reduce((a,x)=>a+(x.omzet||0),0);
+ $('#page').innerHTML='<div class="card print-area"><h3>Laporan Keuangan</h3>'
+ +'<p class="mut">Rumus: <b>Total = Penjualan Barang + Jasa Desain + Biaya Lain − Diskon</b>. Kolom Selisih harus Rp 0. Hanya penjualan (JUAL) yang dihitung — order tidak masuk omzet.</p>'
+ // --- Setting filter ---
+ +'<h4 class="sec">Pengaturan laporan</h4><div class="g12">'
+ +'<div class="field c3"><label>Dari tanggal</label><input type="date" id="lap_dari" value="'+esc(_lapF.dari||'')+'"></div>'
+ +'<div class="field c3"><label>Sampai tanggal</label><input type="date" id="lap_sampai" value="'+esc(_lapF.sampai||'')+'"></div>'
+ +'<div class="field c3"><label>Bulan (YYYY-MM)</label><input type="month" id="lap_bulan" value="'+esc(_lapF.bulan||blnNow)+'"></div>'
+ +'<div class="field c3"><label>Kelompok</label><select id="lap_kelompok">'+kelOpts+'</select></div>'
+ +'<div class="field c3"><label>Urutan tanggal</label><select id="lap_sort"><option value="desc" '+(_lapF.sort!=='asc'?'selected':'')+'>Terbaru dulu (desc)</option><option value="asc" '+(_lapF.sort==='asc'?'selected':'')+'>Terlama dulu (asc)</option></select></div>'
+ +'<div class="field c3"><label>Tampilan</label><select id="lap_gab"><option value="0" '+(!_lapF.gabungan?'selected':'')+'>Per kelompok (MMT/Xerox/Jasa...)</option><option value="1" '+(_lapF.gabungan?'selected':'')+'>Gabungan (total semua)</option></select></div>'
+ +'</div>'
+ +'<p><button type="button" class="btn" onclick="terapkanFilterLaporan()">Terapkan</button> '
+ +'<button type="button" class="btn2" onclick="resetFilterLaporan()">Semua tanggal &amp; kelompok</button> '
+ +'<button type="button" class="btn" onclick="window.print()">🖨️ Print / Simpan PDF</button> '
+ +'<button type="button" class="btn2" onclick="exportLaporanExcel()">⬇ Export Excel (.xls)</button></p>'
+ +'<p class="mut">Filter aktif: '+(ring.dari?'dari <b>'+esc(ring.dari)+'</b> ':'')+(ring.sampai?'sampai <b>'+esc(ring.sampai)+'</b> ':'')+(_lapF.kelompok?'kelompok <b>'+esc((_lapF.kelompok==='__LAINNYA__'?'LAINNYA':_lapF.kelompok))+'</b> ':'')+'urut <b>'+esc(ring.sort||'desc')+'</b>'+(_lapF.gabungan?' · <b>gabungan</b>':'')+'</p>'
+ +'</div>'
+ // --- Ringkasan gabungan ---
+ +'<div class="card print-area"><h3>Ringkasan (produk + jasa)</h3>'
+ +'<p class="mut">Total pendapatan barang: <b>'+rp(ring.pendapatan_barang||0)+'</b> · Jasa desain: <b>'+rp(ring.jasa_desain||0)+'</b> · Jenis barang terjual: <b>'+(ring.jumlah_barang_terjual||perB.length)+'</b></p>'
+ +'<p class="mut">Jumlah baris terbulan terpilih: <b>'+rp(sumBul)+'</b> · Jumlah baris harian terpilih: <b>'+rp(sumHar)+'</b> (keduanya harus sama dengan total gabungan).</p>'
+ +'</div>'
+ // --- Bulanan gabungan ---
+ +'<div class="card print-area"><h3>Keuangan Bulanan — Gabungan (semua produk + jasa)</h3>'
  +'<table><tr><th>Bulan</th><th>Transaksi</th><th>Penjualan Barang</th><th>Jasa Desain</th><th>Biaya Lain</th><th>Diskon</th><th>Total Keseluruhan</th><th>Selisih</th></tr>'
- +bulan.map(x=>`<tr><td>${esc(x.bulan)}</td><td>${x.jml}</td><td>${rp(x.penjualan_barang)}</td><td>${rp(x.jasa)}</td><td>${rp(x.biaya_lain)}</td><td>${rp(x.diskon)}</td><td><b>${rp(x.total)}</b></td><td>${rp(x.selisih)}</td></tr>`).join('')
+ +(bulan.length?bulan.map(x=>`<tr><td>${esc(x.bulan)}</td><td>${x.jml}</td><td>${rp(x.penjualan_barang)}</td><td>${rp(x.jasa)}</td><td>${rp(x.biaya_lain)}</td><td>${rp(x.diskon)}</td><td><b>${rp(x.total)}</b></td><td>${rp(x.selisih)}</td></tr>`).join(''):'<tr><td colspan="8">Tidak ada data pada filter ini.</td></tr>')
  +'</table></div>'
+ // --- Bulanan per kelompok ---
+ +(_lapF.gabungan?'':'<div class="card print-area"><h3>Laporan Bulanan per Kelompok (MMT, Xerox, Jasa, dst.)</h3><p class="mut">Klik "lihat produk" untuk rincian barang di dalamnya (AC, AP, sticker, linen, ivori, BC, dll).</p>'
+ +'<div class="tblwrap"><table><tr><th>Kelompok</th><th>Transaksi</th><th>Penjualan Barang</th><th>Jasa</th><th>Biaya Lain</th><th>Diskon</th><th>Total</th><th>Selisih</th></tr>'
+ +((d.per_kel_bulanan||[]).length?_rowsKel(d.per_kel_bulanan,'bulan'):'<tr><td colspan="8">Tidak ada data.</td></tr>')
+ +'</table></div></div>')
+ // --- Harian gabungan ---
+ +'<div class="card print-area"><h3>Laporan Penjualan per Hari — Gabungan</h3><div class="tblwrap"><table><tr><th>Tanggal</th><th>Transaksi</th><th>Penjualan Barang</th><th>Jasa</th><th>Biaya Lain</th><th>Diskon</th><th>Omzet (Total)</th><th>Selisih</th></tr>'
+ +((d.per_hari||[]).length?d.per_hari.map(x=>`<tr><td>${esc(x.tgl)}</td><td>${x.jml}</td><td>${rp(x.penjualan_barang)}</td><td>${rp(x.jasa)}</td><td>${rp(x.biaya_lain)}</td><td>${rp(x.diskon)}</td><td><b>${rp(x.omzet)}</b></td><td>${rp(x.selisih)}</td></tr>`).join(''):'<tr><td colspan="8">Tidak ada data pada filter ini.</td></tr>')
+ +'</table></div></div>'
+ // --- Harian per kelompok ---
+ +(_lapF.gabungan?'':'<div class="card print-area"><h3>Laporan Harian per Kelompok (MMT, Xerox, Jasa, dst.)</h3><p class="mut">Tiap tanggal dipisah per kelompok; klik "lihat produk" untuk isi lengkap tiap kelompok.</p>'
+ +'<div class="tblwrap"><table><tr><th>Kelompok</th><th>Transaksi</th><th>Penjualan Barang</th><th>Jasa</th><th>Biaya Lain</th><th>Diskon</th><th>Total</th><th>Selisih</th></tr>'
+ +((d.per_kel_harian||[]).length?_rowsKel(d.per_kel_harian,'tgl'):'<tr><td colspan="8">Tidak ada data.</td></tr>')
+ +'</table></div></div>')
+ // --- Per barang & terlaris ---
  +'<div class="card print-area"><h3>Pendapatan per Barang (barang saja, tanpa jasa desain)</h3>'
- +'<p class="mut">Total pendapatan barang: <b>'+rp(ring.pendapatan_barang||0)+'</b> · Jasa desain terpisah: <b>'+rp(ring.jasa_desain||0)+'</b> · Jenis barang terjual: <b>'+(ring.jumlah_barang_terjual||perB.length)+'</b></p>'
  +'<table><tr><th>Kode Barang</th><th>Nama Barang</th><th>Transaksi</th><th>Qty Terjual</th><th>Total Pendapatan Barang</th></tr>'
  +perB.map(x=>`<tr><td>${esc(x.kodebarang)}</td><td>${esc(x.namabarang||x.kodebarang)}</td><td>${x.jml_transaksi}</td><td>${x.qty}</td><td>${rp(x.pendapatan_barang)}</td></tr>`).join('')
  +(perB.length?'': '<tr><td colspan="5">Belum ada penjualan barang.</td></tr>')
  +'</table></div>'
- +'<div class="card print-area"><h3>Laporan Penjualan per Hari</h3><table><tr><th>Tanggal</th><th>Transaksi</th><th>Penjualan Barang</th><th>Jasa</th><th>Biaya Lain</th><th>Diskon</th><th>Omzet (Total)</th><th>Selisih</th></tr>'
- +d.per_hari.map(x=>`<tr><td>${esc(x.tgl)}</td><td>${x.jml}</td><td>${rp(x.penjualan_barang)}</td><td>${rp(x.jasa)}</td><td>${rp(x.biaya_lain)}</td><td>${rp(x.diskon)}</td><td><b>${rp(x.omzet)}</b></td><td>${rp(x.selisih)}</td></tr>`).join('')+'</table></div>'
  +'<div class="card print-area"><h3>Barang Terlaris</h3><table><tr><th>Barang</th><th>Qty terjual</th><th>Nilai (penjualan barang)</th></tr>'
- +d.terlaris.map(x=>`<tr><td>${esc(x.namabarang||x.kodebarang)}</td><td>${x.qty}</td><td>${rp(x.nilai)}</td></tr>`).join('')+'</table></div>';
+ +((d.terlaris||[]).length?d.terlaris.map(x=>`<tr><td>${esc(x.namabarang||x.kodebarang)}</td><td>${x.qty}</td><td>${rp(x.nilai)}</td></tr>`).join(''):'<tr><td colspan="3">Belum ada data.</td></tr>')+'</table></div>';
  window._laporan=d;
+}
+function terapkanFilterLaporan(){
+ _lapF.dari=$('#lap_dari')?.value||'';
+ _lapF.sampai=$('#lap_sampai')?.value||'';
+ _lapF.bulan=$('#lap_bulan')?.value||'';
+ _lapF.kelompok=$('#lap_kelompok')?.value||'';
+ _lapF.sort=$('#lap_sort')?.value||'desc';
+ _lapF.gabungan=($('#lap_gab')?.value||'0')==='1';
+ invalidateCache();
+ laporan();
+}
+function resetFilterLaporan(){
+ _lapF={dari:'',sampai:'',bulan:'',kelompok:'',sort:'desc',gabungan:false};
+ invalidateCache();
+ laporan();
 }
 function _csvCell(v){return '"'+String(v??'').replace(/"/g,'""')+'"'}
 async function exportLaporanExcel(){
@@ -363,12 +461,20 @@ async function exportLaporanExcel(){
   rows.forEach(r=>lines.push(r.map(_csvCell).join(';')));
   lines.push([]);
  };
- sheet('Keuangan Bulanan',['Bulan','Transaksi','Penjualan Barang','Jasa Desain','Biaya Lain','Diskon','Total Keseluruhan','Selisih'],
+ sheet('Keuangan Bulanan — Gabungan (semua produk + jasa)',['Bulan','Transaksi','Penjualan Barang','Jasa Desain','Biaya Lain','Diskon','Total Keseluruhan','Selisih'],
   (d.per_bulan||[]).map(x=>[x.bulan,x.jml,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.selisih]));
+ sheet('Bulanan per Kelompok (MMT/Xerox/Jasa/...)',['Bulan','Kode Kelompok','Nama Kelompok','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Total','Selisih'],
+  (d.per_kel_bulanan||[]).map(x=>[x.bulan,x.kodekelompok,x.namakelompok,x.jmltrx,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.penjualan_barang-(x.total-(x.jasa+x.biaya_lain-x.diskon))]));
+ sheet('Produk per Kelompok — Bulanan',['Bulan','Kelompok','Produk','Kode Barang','Qty','Subtotal'],
+  (d.per_kel_bulanan||[]).flatMap(x=>(x.produk||[]).map(p=>[x.bulan,x.kodekelompok+' '+x.namakelompok,p.namabarang,p.kodebarang,p.qty,p.subtotal])));
  sheet('Pendapatan per Barang',['Kode Barang','Nama Barang','Transaksi','Qty Terjual','Total Pendapatan Barang'],
   (d.per_barang||[]).map(x=>[x.kodebarang,x.namabarang,x.jml_transaksi,x.qty,x.pendapatan_barang]));
- sheet('Laporan per Hari',['Tanggal','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Omzet (Total)','Selisih'],
+ sheet('Laporan per Hari — Gabungan',['Tanggal','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Omzet (Total)','Selisih'],
   (d.per_hari||[]).map(x=>[x.tgl,x.jml,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.omzet,x.selisih]));
+ sheet('Harian per Kelompok (MMT/Xerox/Jasa/...)',['Tanggal','Kode Kelompok','Nama Kelompok','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Total','Selisih'],
+  (d.per_kel_harian||[]).map(x=>[x.tgl,x.kodekelompok,x.namakelompok,x.jmltrx,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.penjualan_barang-(x.total-(x.jasa+x.biaya_lain-x.diskon))]));
+ sheet('Produk per Kelompok — Harian',['Tanggal','Kelompok','Produk','Kode Barang','Qty','Subtotal'],
+  (d.per_kel_harian||[]).flatMap(x=>(x.produk||[]).map(p=>[x.tgl,x.kodekelompok+' '+x.namakelompok,p.namabarang,p.kodebarang,p.qty,p.subtotal])));
  const blob=new Blob(['\ufeff'+lines.join('\n')],{type:'application/vnd.ms-excel;charset=utf-8'});
  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
  a.download='laporan-percetakan.xls'; document.body.appendChild(a); a.click(); a.remove();
