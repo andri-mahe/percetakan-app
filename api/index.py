@@ -268,7 +268,7 @@ def handle(method, path, query_string="", body=None):
             return _json(dashboard(db))
 
         if parsed_path == "/api/barang" and method == "GET":
-            return _json(list_barang(db))
+            return _json(list_barang(db, qs))
 
         if parsed_path == "/api/pelanggan" and method == "GET":
             return _json(list_pelanggan(db))
@@ -338,10 +338,35 @@ def dashboard(db):
     }
 
 
-def list_barang(db):
-    return db.fetchall(
+def list_barang(db, qs=None):
+    qs = qs or {}
+    try:
+        page = max(1, int(jmul(qs, "page", "1") or 1))
+    except Exception:
+        page = 1
+    try:
+        per_page = int(jmul(qs, "per_page", "25") or 25)
+    except Exception:
+        per_page = 25
+    per_page = min(500, max(1, per_page))
+    q = (jmul(qs, "q", "") or "").strip()
+    where = ""
+    args = []
+    if q:
+        like = f"%{q}%"
+        where = "WHERE (kode LIKE ? OR nama LIKE ?)"
+        args = [like, like]
+    total = int((db.fetchone(f"SELECT COUNT(*) n FROM md_barang {where}", tuple(args)) or {}).get("n") or 0)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+    # SQLite & Postgres sama-sama mendukung LIMIT/OFFSET dengan placeholder.
+    rows = db.fetchall(
         "SELECT *, (COALESCE(stok_awal,0)+COALESCE(stok_masuk,0)-COALESCE(stok_keluar,0)+COALESCE(stok_opname,0)) AS stok_akhir "
-        "FROM md_barang ORDER BY nama LIMIT 500")
+        f"FROM md_barang {where} ORDER BY nama, kode LIMIT ? OFFSET ?",
+        tuple(args + [per_page, offset]))
+    return {"data": rows, "total": total, "page": page, "per_page": per_page,
+            "total_pages": total_pages, "q": q}
 
 
 def list_pelanggan(db):
@@ -410,7 +435,22 @@ def laporan(db):
         "SELECT d.kodebarang, b.nama AS namabarang, COALESCE(SUM(d.jmljual),0) qty, COALESCE(SUM(d.subtotal),0) nilai "
         "FROM transaksi_detil d LEFT JOIN md_barang b ON b.kode=d.kodebarang "
         "GROUP BY d.kodebarang, b.nama ORDER BY qty DESC LIMIT 20")
-    return {"per_hari": per, "per_bulan": per_bulan, "terlaris": ter}
+    # Pendapatan per barang (semua transaksi detil dikelompokkan per kode barang).
+    per_barang = db.fetchall(
+        "SELECT d.kodebarang, COALESCE(MAX(b.nama), MAX(d.namapesanan), d.kodebarang) AS namabarang, "
+        "COUNT(*) AS jml_transaksi, COALESCE(SUM(d.jmljual),0) AS qty, "
+        "COALESCE(SUM(d.subtotal),0) AS pendapatan_barang "
+        "FROM transaksi_detil d LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+        "GROUP BY d.kodebarang ORDER BY pendapatan_barang DESC")
+    total_jasa = float(db.fetchone("SELECT COALESCE(SUM(jasadesain),0) s FROM transaksi")["s"] or 0)
+    total_barang_all = float(db.fetchone("SELECT COALESCE(SUM(subtotal),0) s FROM transaksi_detil")["s"] or 0)
+    ringkasan = {
+        "pendapatan_barang": total_barang_all,
+        "jasa_desain": total_jasa,
+        "jumlah_barang_terjual": len(per_barang),
+    }
+    return {"per_hari": per, "per_bulan": per_bulan, "terlaris": ter,
+            "per_barang": per_barang, "ringkasan": ringkasan}
 
 
 def cetak(db, notrans):
@@ -488,11 +528,32 @@ def _upsert_row(db, tbl, cols, vals, pk="kode"):
         db.execute(f"INSERT OR REPLACE INTO {tbl}({collist}) VALUES({ph})", vals)
 
 
+def _generate_kode_barang(db):
+    """Kode otomatis BRG### dari nomor terbesar yang sudah ada (sistem yang membuat).
+
+    Pakai parameter LIKE ? (bukan literal 'BRG%') agar aman di adapter PG:
+    psycopg2 menganggap % sebagai placeholder, literal % menghancurkan
+    jumlah parameter ("tuple index out of range").
+    """
+    row = db.fetchone(
+        "SELECT MAX(CAST(SUBSTR(kode,4) AS INTEGER)) n FROM md_barang WHERE kode LIKE ?", ("BRG%",)) or {}
+    try:
+        n = int(row.get("n") or 0)
+    except Exception:
+        n = 0
+    while True:
+        n += 1
+        kode = f"BRG{n:03d}"
+        if not db.fetchone("SELECT kode FROM md_barang WHERE kode=?", (kode,)):
+            return kode
+
+
 def post_barang(db, body):
-    kode = str(body.get("kode") or "").strip().upper()
     nama = str(body.get("nama") or "").strip()
-    if not kode or not nama:
-        return _json({"error": "kode dan nama barang wajib diisi"}, 400)
+    if not nama:
+        return _json({"error": "nama barang wajib diisi"}, 400)
+    # Kode otomatis dari sistem bila form dikosongkan / tidak dikirim.
+    kode = str(body.get("kode") or "").strip().upper() or _generate_kode_barang(db)
     existing = db.fetchone("SELECT * FROM md_barang WHERE kode=?", (kode,))
     cols = ["kode", "nama", "kodesatuan", "kodekategori", "kodekelompok", "hrg_beli", "hrg_jual",
             "stok_awal", "stok_masuk", "stok_keluar", "stok_opname", "stok_min", "stok_max",
