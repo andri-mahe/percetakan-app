@@ -1,11 +1,41 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
-    { "source": "/", "destination": "/api/index.py" },
-    { "source": "/api/(.*)", "destination": "/api/index.py" },
-    { "source": "/cetak/(.*)", "destination": "/api/index.py" }
+    {
+      "source": "/cetak/:id",
+      "destination": "/api/cetak.py?id=:id"
+    }
   ],
   "functions": {
-    "api/index.py": { "runtime": "@vercel/python", "maxDuration": 60 }
+    "api/index.py": {
+      "maxDuration": 60
+    },
+    "api/health.py": {
+      "maxDuration": 60
+    },
+    "api/dashboard.py": {
+      "maxDuration": 60
+    },
+    "api/barang.py": {
+      "maxDuration": 60
+    },
+    "api/pelanggan.py": {
+      "maxDuration": 60
+    },
+    "api/pemasok.py": {
+      "maxDuration": 60
+    },
+    "api/transaksi.py": {
+      "maxDuration": 60
+    },
+    "api/laporan.py": {
+      "maxDuration": 60
+    },
+    "api/import.py": {
+      "maxDuration": 60
+    },
+    "api/cetak.py": {
+      "maxDuration": 60
+    }
   }
 }

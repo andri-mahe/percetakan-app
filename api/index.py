@@ -205,6 +205,10 @@ def handle(method, path, query_string="", body=None):
     """Return (status, content_type, bytes)."""
     qs = parse_qs(query_string or "")
     parsed_path = urlparse(path).path
+    # Vercel rewrite /cetak/:id -> /api/cetak.py?id=:id membuat PATH_INFO
+    # berakhiran .py; tanpa normalisasi ini handler mengembalikan 404.
+    if parsed_path.endswith(".py"):
+        parsed_path = parsed_path[:-3] or "/"
     db = get_db()
     try:
         if method == "GET" and parsed_path in ("/", "/index.html", "/index"):
@@ -218,6 +222,12 @@ def handle(method, path, query_string="", body=None):
         m = re.match(r"^/cetak/(.+)$", parsed_path)
         if m and method == "GET":
             return cetak(db, m.group(1))
+
+        if method == "GET" and parsed_path in ("/api/cetak", "/cetak"):
+            _cid = jmul(qs, "id", "")
+            if _cid:
+                return cetak(db, _cid)
+            return _json({"error": "id kosong"}, 400)
 
         if parsed_path == "/api/health" and method == "GET":
             return _json({"ok": True, "app": "Percetakan",
@@ -505,29 +515,51 @@ def do_import(db, body):
 
 
 # ---------------- entrypoints ----------------
+# Vercel Python runtime saat ini mewajibkan variabel top-level:
+#   app        -> objek WSGI callable (paling stabil), atau
+#   handler    -> callable(instance) BaseHTTPRequestHandler subclass.
+# Implementasi di bawah menyediakan KEDUANYA; logika bisnis tetap handle().
+# JANGAN menimpa `handler` dengan fungsi event dict seperti versi lama —
+# itu membuat detector Vercel gagal membedakan pola runtime-nya.
 
-def handler(event, context=None):
-    """Entry point kompatibel Vercel Python runtime bila dipakai sebagai function."""
-    # Vercel Python memakai BaseHTTPRequestHandler (lihat class percetakan_api di bawah);
-    # fungsi ini dipakai bila runtime memanggilnya langsung.
-    method = event.get("httpMethod", "GET") if isinstance(event, dict) else "GET"
-    path = event.get("path", "/") if isinstance(event, dict) else "/"
-    qs = event.get("queryStringParameters") or {} if isinstance(event, dict) else {}
-    body = None
-    if isinstance(event, dict) and event.get("body"):
+class _WSGIApp:
+    """Adaptor WSGI tipis: environ -> handle() -> response."""
+
+    def __call__(self, environ, start_response):
+        method = environ.get("REQUEST_METHOD", "GET")
+        path = environ.get("PATH_INFO") or "/"
+        query_string = environ.get("QUERY_STRING", "")
+        body = None
         try:
-            body = json.loads(event["body"])
-        except Exception:
-            body = {}
-    query_string = "&".join(f"{k}={v}" for k, v in qs.items()) if qs else ""
-    status, ctype, data = handle(method, path, query_string, body)
-    return {"statusCode": status, "headers": {"Content-Type": ctype}, "body": data.decode("utf-8", "ignore")}
+            length = int(environ.get("CONTENT_LENGTH") or 0)
+        except (TypeError, ValueError):
+            length = 0
+        if length > 0:
+            raw = environ["wsgi.input"].read(length) if environ.get("wsgi.input") else b""
+            try:
+                body = json.loads(raw.decode("utf-8", "ignore"))
+            except Exception:
+                body = {}
+        status, ctype, data = handle(method, path, query_string, body)
+        start_response(
+            f"{status} {_reason(status)}",
+            [("Content-Type", ctype), ("Content-Length", str(len(data)))],
+        )
+        return [data]
 
 
-# Vercel Python Serverless: file di api/*.py diekspos sebagai function yang
-# menerima BaseHTTPRequestHandler subclass bernama `handler` bila runtime
-# mendeteksinya; cara paling aman adalah WSGI-ish handler di bawah.
-# File ini di-deploy sebagai api/index.py — lihat vercel.json rewrites.
+def _reason(status):
+    return {
+        200: "OK", 201: "Created", 400: "Bad Request",
+        404: "Not Found", 500: "Internal Server Error",
+    }.get(status, "OK")
+
+
+def application(environ, start_response):
+    """Entry point kompatibel Vercel bila runtime memanggilnya langsung."""
+    return _WSGIApp()(environ, start_response)
+
+
 from http.server import BaseHTTPRequestHandler
 
 
@@ -537,7 +569,10 @@ class percetakan_api(BaseHTTPRequestHandler):
 
     def _dispatch(self, method):
         parsed = urlparse(self.path)
-        length = int(self.headers.get("Content-Length", 0) or 0)
+        try:
+            length = int(self.headers.get("Content-Length", 0) or 0)
+        except (TypeError, ValueError):
+            length = 0
         raw = self.rfile.read(length) if length else b""
         body = None
         if raw:
@@ -559,5 +594,6 @@ class percetakan_api(BaseHTTPRequestHandler):
         self._dispatch("POST")
 
 
-# alias agar Vercel benar-benar memanggilnya
+# Ekspor yang dideteksi Vercel Python runtime (WAJIB salah satu):
+app = _WSGIApp()
 handler = percetakan_api

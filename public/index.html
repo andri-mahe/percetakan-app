@@ -89,7 +89,7 @@ async function simpanTransaksi(){
  if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
  const body={tgltrans:$('#t_tgl').value,kodepelanggan:$('#t_pel').value,jasadesain:parseFloat($('#t_jasa').value||0),biayalain:parseFloat($('#t_lain').value||0),detil:cart};
  const r=await api('POST','/api/transaksi',body);
- $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/cetak/'+encodeURIComponent(r.notrans)+'" target="_blank">Cetak faktur</a></div>';
+ $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/api/cetak?id='+encodeURIComponent(r.notrans)+'" target="_blank">Cetak faktur</a></div>';
  cart=[];renderCart();
 }
 async function barang(){
