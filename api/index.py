@@ -207,7 +207,7 @@ def handle(method, path, query_string="", body=None):
     parsed_path = urlparse(path).path
     db = get_db()
     try:
-        if method == "GET" and parsed_path in ("/", "/index.html"):
+        if method == "GET" and parsed_path in ("/", "/index.html", "/index"):
             p = os.path.join(BASE, "public", "index.html")
             # di Vercel, public/ disajikan sebagai static; fallback baca file bila ada
             if os.path.exists(p):

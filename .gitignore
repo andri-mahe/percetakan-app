@@ -20,3 +20,5 @@ supabase/.temp/
 # data pelanggan live (jangan commit ke publik) — hapus baris ini bila repo privat
 data_live.json
 api/data_live.json
+.vercel
+.env*
