@@ -228,9 +228,10 @@ async function tambahBarangBaru(){
 function pilihBarang(){
  // Harga otomatis muncul dari master barang (hrg_jual) begitu barang dipilih.
  // User tetap bisa menimpa manual di kolom Harga; kosong = pakai harga master.
+ // Nama pesanan TIDAK diisi otomatis dari nama barang: kolom itu khusus
+ // diisi manual kasir, dan harus kosong lagi setelah item ditambah.
  const x=(window._barang||[]).find(v=>v.kode===$('#t_brg')?.value);
  const h=$('#t_hrg'); if(h)h.value=x?x.hrg_jual:0;
- const p=$('#t_pesanan'); if(p&&!p.value&&x)p.value=x.nama;
  const pr=$('#t_pratinjau'); if(pr)pr.textContent=x?('Harga master: '+rp(x.hrg_jual)+' / '+(x.kodesatuan||'satuan')):'Belum ada barang terpilih — cari atau tambah barang baru.';
 }
 function pratinjauItem(){
@@ -258,6 +259,8 @@ function resetTambahItem(){
  $('#t_lain')&&($('#t_lain').value=0);
  renderBarangOptions(''); // barang terpilih kembali ke pilihan pertama
  pilihBarang(); pratinjauItem(); renderCart();
+ // Nama pesanan dikosongkan PALING TERAKHIR supaya tidak terisi ulang.
+ const pesanan1=$('#t_pesanan'); if(pesanan1)pesanan1.value='';
  const tj=$('#t_jml'); if(tj)tj.focus();
 }
 function resetFormKasirTotal(){
@@ -280,6 +283,8 @@ function resetFormKasirTotal(){
  $('#t_hrg')&&($('#t_hrg').value=0);
  renderBarangOptions('');
  pilihBarang(); pratinjauItem(); renderCart();
+ // Nama pesanan dikosongkan PALING TERAKHIR supaya tidak terisi ulang.
+ const pesanan2=$('#t_pesanan'); if(pesanan2)pesanan2.value='';
  const hs=$('#hasil'); if(hs)hs.innerHTML='';
 }
 function addCart(){
