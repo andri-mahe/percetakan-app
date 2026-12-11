@@ -87,8 +87,7 @@ async function dash(){
  +`<div class="box">Transaksi hari ini<b>${d.trans_hari_ini}</b></div>`
  +`<div class="box">Omzet hari ini<b>${rp(d.omzet_hari_ini)}</b></div>`
  +`<div class="box">Total barang<b>${d.total_barang}</b></div>`
- +`<div class="box">Total pelanggan<b>${d.total_pelanggan}</b></div>`
- +`<div class="box">Piutang belum lunas<b>${rp(d.piutang)}</b><small>${d.piutang_count} faktur</small></div></div>`
+ +`<div class="box">Total pelanggan<b>${d.total_pelanggan}</b></div></div>`
  +'<div class="card"><h3>Transaksi terakhir</h3><table><tr><th>No Trans</th><th>Tanggal</th><th>Pelanggan</th><th>Total</th><th>Status</th></tr>'
  +d.terakhir.map(t=>`<tr><td>${esc(t.notrans)}</td><td>${esc(t.tgltrans)}</td><td>${esc(t.nama_pelanggan||t.kodepelanggan||'-')}</td><td>${rp(t.total)}</td><td>${esc(t.status)}</td></tr>`).join('')
  +'</table></div>';
