@@ -100,11 +100,15 @@ create table if not exists transaksi (
   diskon double precision not null default 0,
   total double precision not null default 0,
   bayar double precision not null default 0,
+  uangmuka double precision not null default 0,
   kembalian double precision not null default 0,
   status text not null default 'SELESAI',
   tglorder text not null default '',
   tglestimasi text not null default ''
 );
+-- DB yang sudah terbuat sebelum kolom ini ada (CREATE IF NOT EXISTS tidak
+-- menambah kolom ke tabel lama) — pastikan uangmuka selalu ada.
+alter table transaksi add column if not exists uangmuka double precision not null default 0;
 
 create table if not exists transaksi_detil (
   id bigint generated always as identity primary key,

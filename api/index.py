@@ -822,7 +822,9 @@ def cetak(db, notrans, auto_print=False):
     else:
         uang_muka, bayar = _um, _by
     kekurangan = total - uang_muka - bayar
-    kembalian = _num(t.get("kembalian"))
+    # Kembalian tampilan dihitung dari angka yang ditampilkan (konsisten
+    # untuk baris lama yang kolom kembalian-nya belum terisi server).
+    kembalian = max(0.0, uang_muka + bayar - total)
     cust = esc(p.get("nama") or t.get("kodepelanggan") or "-")
     _auto_script = "<script>window.addEventListener('load',function(){setTimeout(function(){window.print()},150)})</script>" if auto_print else ""
     html = f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Faktur {esc(notrans)}</title>
@@ -863,8 +865,7 @@ body {{ font-family: "Courier New", monospace; margin: 0 auto; width: 80mm; max-
 <div class="sep">{sep}</div>
 <table class="sum"><tr><td>Uang Muka :</td><td>{_rp(uang_muka)}</td></tr>
 <tr><td>Bayar :</td><td>{_rp(bayar)}</td></tr>
-{'<tr><td>Kembalian :</td><td>' + _rp(kembalian) + '</td></tr>' if kembalian > 0 else ''}
-<tr><td>Kekurangan :</td><td>{_rp(max(0, kekurangan))}</td></tr></table>
+{'<tr><td>Kembalian :</td><td>' + _rp(kembalian) + '</td></tr>' if kembalian > 0 else '<tr><td>Kekurangan :</td><td>' + _rp(max(0, kekurangan)) + '</td></tr>'}</table>
 <div class="sep">{sep}</div>
 <div class="pay">Pembayaran transfer melalui No Rek BSI 7002133185 / an : MUSTOFA<br>---Terima Kasih---</div>
 <div class="sep">{sep}</div>
@@ -914,6 +915,10 @@ def post_transaksi(db, body):
     lain = float(body.get("biayalain") or 0)
     disk = float(body.get("diskon") or 0)
     total = sum(float(x.get("subtotal") or 0) for x in detil) + jasa + lain - disk
+    _um = _ur_num(body.get("uangmuka"))
+    _by = _ur_num(body.get("bayar"))
+    # Kembalian dihitung server (jangan percaya nilai client).
+    _kembali = max(0.0, _um + _by - total)
 
     stmts = [(
         "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,uangmuka,kembalian,status,tglorder,tglestimasi) "
@@ -921,7 +926,7 @@ def post_transaksi(db, body):
         (notrans, body.get("tgltrans") or today, body.get("jns", "JUAL"),
          body.get("kodepelanggan", ""), body.get("kodekaryawan", "K001"),
          body.get("kodesales", ""), body.get("catatan", ""), jasa, lain, disk, total,
-         _ur_num(body.get("bayar")), _ur_num(body.get("uangmuka")), _ur_num(body.get("kembalian")), body.get("status", "SELESAI"),
+         _by, _um, _kembali, body.get("status", "SELESAI"),
          body.get("tglorder", ""), body.get("tglestimasi", "")),
     )]
     for x in detil:
