@@ -51,6 +51,7 @@ CREATE TABLE IF NOT EXISTS transaksi(
   kodepelanggan TEXT, kodekaryawan TEXT, kodesales TEXT DEFAULT '',
   catatan TEXT DEFAULT '', jasadesain REAL DEFAULT 0, biayalain REAL DEFAULT 0,
   diskon REAL DEFAULT 0, total REAL DEFAULT 0, bayar REAL DEFAULT 0,
+  uangmuka REAL DEFAULT 0,
   kembalian REAL DEFAULT 0, status TEXT DEFAULT 'SELESAI', tglorder TEXT DEFAULT '', tglestimasi TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS transaksi_detil(
   id INTEGER PRIMARY KEY AUTOINCREMENT, notrans TEXT, kodebarang TEXT,
@@ -86,6 +87,12 @@ class DB:
             self.conn.row_factory = sqlite3.Row
             self.conn.execute("PRAGMA foreign_keys=ON")
             self.conn.executescript(SCHEMA_SQLITE)
+            # Migrasi DB lama: CREATE TABLE IF NOT EXISTS tidak menambah kolom
+            # ke tabel yang sudah ada, jadi pastikan kolom baru ada.
+            _cols = [r[1] for r in self.conn.execute("PRAGMA table_info(transaksi)")]
+            if _cols and "uangmuka" not in _cols:
+                self.conn.execute(
+                    "ALTER TABLE transaksi ADD COLUMN uangmuka REAL DEFAULT 0")
             self.conn.commit()
             self._seed_sqlite()
 
@@ -747,8 +754,10 @@ def cetak(db, notrans, auto_print=False):
     Logo hitam-putih (public/logo-thermal.png, mode '1') di atas, lalu
     header toko, #notrans, tanggal DD/MM/YYYY jam, pelanggan, item, ringkasan
     (Total Jenis/Subtotal/Uang Muka/Bayar/Kekurangan), info transfer, penutup.
-    Uang Muka = kolom bayar transaksi; Bayar selalu 0 (kasir tidak input);
-    Kekurangan = total - bayar. auto_print hanya menambah script window.print.
+    Uang Muka = kolom uangmuka, Bayar = kolom bayar (input Kasir);
+    Kembalian tampil bila >0; Kekurangan = total - uangmuka - bayar.
+    Baris lama (uangmuka 0, bayar terisi) ditampilkan sebagai uang muka.
+    auto_print hanya menambah script window.print.
     """
     t = db.fetchone("SELECT * FROM transaksi WHERE notrans=?", (notrans,))
     if not t:
@@ -803,8 +812,17 @@ def cetak(db, notrans, auto_print=False):
     total_jenis = len(d) + (1 if jasa > 0 else 0) + (1 if lain > 0 else 0)
     subtotal = sum(_num(x.get("subtotal")) for x in d) + jasa + lain - disk
     total = _num(t.get("total")) or subtotal
-    uang_muka = _num(t.get("bayar"))
-    kekurangan = total - uang_muka
+    # Uang Muka = kolom uangmuka; Bayar = kolom bayar. Baris lama
+    # (uangmuka 0 tetapi bayar terisi, mis. data sebelum kolom uangmuka
+    # ada) ditampilkan sebagai uang muka supaya konsisten dengan nota lama.
+    _um = _num(t.get("uangmuka"))
+    _by = _num(t.get("bayar"))
+    if _um == 0 and _by > 0:
+        uang_muka, bayar = _by, 0.0
+    else:
+        uang_muka, bayar = _um, _by
+    kekurangan = total - uang_muka - bayar
+    kembalian = _num(t.get("kembalian"))
     cust = esc(p.get("nama") or t.get("kodepelanggan") or "-")
     _auto_script = "<script>window.addEventListener('load',function(){setTimeout(function(){window.print()},150)})</script>" if auto_print else ""
     html = f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Faktur {esc(notrans)}</title>
@@ -844,8 +862,9 @@ body {{ font-family: "Courier New", monospace; margin: 0 auto; width: 80mm; max-
 <tr><td>Subtotal :</td><td>{_rp(subtotal)}</td></tr></table>
 <div class="sep">{sep}</div>
 <table class="sum"><tr><td>Uang Muka :</td><td>{_rp(uang_muka)}</td></tr>
-<tr><td>Bayar :</td><td>0</td></tr>
-<tr><td>Kekurangan :</td><td>{_rp(kekurangan)}</td></tr></table>
+<tr><td>Bayar :</td><td>{_rp(bayar)}</td></tr>
+{'<tr><td>Kembalian :</td><td>' + _rp(kembalian) + '</td></tr>' if kembalian > 0 else ''}
+<tr><td>Kekurangan :</td><td>{_rp(max(0, kekurangan))}</td></tr></table>
 <div class="sep">{sep}</div>
 <div class="pay">Pembayaran transfer melalui No Rek BSI 7002133185 / an : MUSTOFA<br>---Terima Kasih---</div>
 <div class="sep">{sep}</div>
@@ -875,6 +894,14 @@ def post_transaksi_status(db, body):
     return _json({"ok": True, "notrans": notrans, "status": status})
 
 
+def _ur_num(v):
+    """Cast aman ke float untuk kolom uang transaksi (teks korup -> 0)."""
+    try:
+        return float(v or 0)
+    except Exception:
+        return 0.0
+
+
 def post_transaksi(db, body):
     detil = body.get("detil") or []
     if not detil:
@@ -889,12 +916,12 @@ def post_transaksi(db, body):
     total = sum(float(x.get("subtotal") or 0) for x in detil) + jasa + lain - disk
 
     stmts = [(
-        "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,kembalian,status,tglorder,tglestimasi) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,uangmuka,kembalian,status,tglorder,tglestimasi) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (notrans, body.get("tgltrans") or today, body.get("jns", "JUAL"),
          body.get("kodepelanggan", ""), body.get("kodekaryawan", "K001"),
          body.get("kodesales", ""), body.get("catatan", ""), jasa, lain, disk, total,
-         body.get("bayar", 0), body.get("kembalian", 0), body.get("status", "SELESAI"),
+         _ur_num(body.get("bayar")), _ur_num(body.get("uangmuka")), _ur_num(body.get("kembalian")), body.get("status", "SELESAI"),
          body.get("tglorder", ""), body.get("tglestimasi", "")),
     )]
     for x in detil:
