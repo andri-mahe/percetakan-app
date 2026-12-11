@@ -377,10 +377,108 @@ async function simpanBarang(){
   await barang();
  }catch(e){$('#b_hasil').innerHTML='<p class="err">'+esc(e.message)+'</p>'}
 }
+let _pelF={sort:'nama',arah:'asc',jenis:'',q:''};
+let _pelRows=[];
+function _pelQS(){
+ const p=new URLSearchParams();
+ if(_pelF.sort)p.set('sort',_pelF.sort);
+ if(_pelF.arah)p.set('arah',_pelF.arah);
+ if(_pelF.jenis)p.set('jenis',_pelF.jenis);
+ if(_pelF.q)p.set('q',_pelF.q);
+ return p.toString();
+}
 async function pelanggan(){
- const p=await apiGet('/api/pelanggan');
- $('#page').innerHTML='<div class="card"><h3>Daftar Pelanggan</h3><table><tr><th>Kode</th><th>Nama</th><th>Alamat</th><th>Kota</th><th>Telp</th></tr>'
- +p.map(x=>`<tr><td>${esc(x.kode)}</td><td>${esc(x.nama)}</td><td>${esc(x.alamat||'')}</td><td>${esc(x.kota||'')}</td><td>${esc(x.telp1||'')}</td></tr>`).join('')+'</table></div>';
+ const qs=_pelQS();
+ const p=await apiGet('/api/pelanggan'+(qs?'?'+qs:''));
+ _pelRows=(Array.isArray(p)?p:(p&&p.data)||[]);
+ const jOpt=(v,l)=>'<option value="'+v+'" '+(_pelF.jenis===v?'selected':'')+'>'+l+'</option>';
+ $('#page').innerHTML='<div class="card"><h3>Daftar Pelanggan</h3>'
+ +'<h4 class="sec">Urutkan & filter kode pelanggan</h4><div class="g12">'
+ +'<div class="field c3"><label>Urutkan</label><select id="pel_sort"><option value="nama" '+(_pelF.sort==='nama'?'selected':'')+'>Nama</option><option value="kode" '+(_pelF.sort==='kode'?'selected':'')+'>Kode pelanggan</option></select></div>'
+ +'<div class="field c3"><label>Arah</label><select id="pel_arah"><option value="asc" '+(_pelF.arah==='asc'?'selected':'')+'>A → Z (terkecil dulu)</option><option value="desc" '+(_pelF.arah==='desc'?'selected':'')+'>Z → A (terbesar dulu)</option></select></div>'
+ +'<div class="field c3"><label>Jenis kode pelanggan</label><select id="pel_jenis">'+jOpt('','Semua jenis kode')+jOpt('CUST','cust — pelanggan lama')+jOpt('C','c — pelanggan baru (deret lama C2611/C2612)')+jOpt('C.AGENT','c.agent — pelanggan broker/diskon')+jOpt('CL','cl — pelanggan baru ditawari/dichat langsung admin')+jOpt('CS','cs — pelanggan lama bumdes/anton')+'</select></div>'
+ +'<div class="field c3"><label>Cari nama/kode</label><input id="pel_q" placeholder="Ketik nama atau kode..." value="'+esc(_pelF.q||'')+'" oninput="_pelF.q=this.value"></div>'
+ +'</div><p><button type="button" class="btn" onclick="terapkanPelanggan()">Terapkan</button> '
+ +'<button type="button" class="btn2" onclick="_pelF={sort:\'nama\',arah:\'asc\',jenis:\'\',q:\'\'};pelanggan()">Semua pelanggan</button> '
+ +'<button type="button" class="btn" onclick="tambahPelangganBaruForm()">+ Tambah Pelanggan</button></p>'
+ +'<p class="hint">Menampilkan '+_pelRows.length+' pelanggan — urut '+esc(_pelF.sort||'nama')+' ('+esc(_pelF.arah||'asc')+')'+(_pelF.jenis?' · jenis <b>'+esc(_pelF.jenis)+'</b>':'')+(_pelF.q?' · cari <b>'+esc(_pelF.q)+'</b>':'')+'.</p>'
+ +'<div id="p_form" class="addbox hidden"><label id="p_form_judul">Tambah / Edit Pelanggan</label><div class="g12">'
+ +'<div class="field c3"><label>Kode (otomatis bila kosong)</label><input id="p_kode" readonly placeholder="kosong = dibuat sistem sesuai jenis di bawah"></div>'
+ +'<div class="field c6"><label>Jenis kode (hanya untuk pelanggan baru)</label><select id="p_jenis"><option value="CUST">cust — pelanggan lama</option><option value="C">c — pelanggan baru (deret lama C2611/C2612)</option><option value="C.AGENT">c.agent — pelanggan broker/diskon</option><option value="CL">cl — pelanggan baru ditawari/dichat langsung admin</option><option value="CS">cs — pelanggan lama bumdes/anton</option></select></div>'
+ +'<div class="field c3"><label>Nama pelanggan *</label><input id="p_nama" placeholder="Nama pelanggan"></div>'
+ +'<div class="field c6"><label>Alamat</label><input id="p_alamat" placeholder="Alamat (opsional)"></div>'
+ +'<div class="field c3"><label>Kota</label><input id="p_kota" placeholder="Kota (opsional)"></div>'
+ +'<div class="field c3"><label>Provinsi</label><input id="p_provinsi" placeholder="Provinsi (opsional)"></div>'
+ +'<div class="field c3"><label>Telp 1</label><input id="p_telp1" placeholder="Telepon (opsional)"></div>'
+ +'<div class="field c3"><label>Telp 2</label><input id="p_telp2" placeholder="Telepon 2 (opsional)"></div>'
+ +'<div class="field c3"><label>Email</label><input id="p_email" placeholder="Email (opsional)"></div>'
+ +'<div class="field c3"><label>Min. beli (Rp)</label><input id="p_minbeli" type="number" value="0" step="any"></div>'
+ +'</div><p><button type="button" class="btn" onclick="simpanPelanggan()">Simpan pelanggan</button> '
+ +'<button type="button" class="btn2" onclick="toggleBox(\'p_form\',true)">Batal</button></p><p class="hint" id="p_hasil"></p></div>'
+ +'</div>'
+ +'<div class="card"><div class="tblwrap"><table><tr><th>Kode</th><th>Nama</th><th>Alamat</th><th>Kota</th><th>Telp</th><th></th></tr>'
+ +(_pelRows.length?_pelRows.map((x,i)=>`<tr><td>${esc(x.kode)}</td><td>${esc(x.nama)}</td><td>${esc(x.alamat||'')}</td><td>${esc(x.kota||'')}</td><td>${esc(x.telp1||'')}</td><td><button type="button" class="btn2" onclick="editPelangganIdx(${i})">Edit</button></td></tr>`).join(''):'<tr><td colspan="6">Tidak ada pelanggan pada filter ini.</td></tr>')
+ +'</table></div></div>';
+}
+function terapkanPelanggan(){
+ _pelF={
+  sort:($('#pel_sort')?.value||'nama'),
+  arah:($('#pel_arah')?.value||'asc'),
+  jenis:($('#pel_jenis')?.value||''),
+  q:(($('#pel_q')?.value||'').trim())
+ };
+ pelanggan();
+}
+function _pelFormKosong(){
+ const set=(id,v)=>{const e=$(id); if(e)e.value=v};
+ set('#p_kode',''); set('#p_nama',''); set('#p_alamat',''); set('#p_kota',''); set('#p_provinsi','');
+ set('#p_telp1',''); set('#p_telp2',''); set('#p_email',''); set('#p_minbeli',0);
+ const j=$('#p_jenis'); if(j)j.value='CUST';
+ const h=$('#p_hasil'); if(h)h.textContent='';
+ const t=$('#p_form_judul'); if(t)t.textContent='Tambah Pelanggan Baru';
+}
+function _pelTampilkanForm(){
+ const el=$('#p_form'); if(el)el.classList.remove('hidden');
+}
+function tambahPelangganBaruForm(){
+ _pelFormKosong();
+ _pelTampilkanForm();
+ const el=$('#p_nama'); if(el)el.focus();
+}
+function editPelangganIdx(i){
+ const x=(_pelRows||[])[i];
+ if(x)editPelanggan(x.kode);
+}
+function editPelanggan(kode){
+ const x=(_pelRows||[]).find(v=>v.kode===kode)||(window._pelanggan||[]).find(v=>v.kode===kode);
+ if(!x)return;
+ const set=(id,v)=>{const e=$(id); if(e)e.value=v};
+ set('#p_kode',x.kode||''); set('#p_nama',x.nama||''); set('#p_alamat',x.alamat||'');
+ set('#p_kota',x.kota||''); set('#p_provinsi',x.provinsi||''); set('#p_telp1',x.telp1||'');
+ set('#p_telp2',x.telp2||''); set('#p_email',x.email||''); set('#p_minbeli',x.min_beli||0);
+ const t=$('#p_form_judul'); if(t)t.textContent='Edit Pelanggan '+x.kode;
+ const h=$('#p_hasil'); if(h)h.textContent='Kode tidak bisa diubah di sini — ubah nama/alamat/kota/telp, lalu Simpan.';
+ _pelTampilkanForm();
+ const el=$('#p_nama'); if(el)el.focus();
+}
+async function simpanPelanggan(){
+ const kode=($('#p_kode')?.value||'').trim().toUpperCase();
+ const nama=($('#p_nama')?.value||'').trim();
+ const out=$('#p_hasil');
+ if(!nama){if(out)out.textContent='Nama pelanggan wajib diisi.';return}
+ const body={kode,nama,
+  jeniskode:($('#p_jenis')?.value||'CUST'),
+  alamat:($('#p_alamat')?.value||''),kota:($('#p_kota')?.value||''),
+  provinsi:($('#p_provinsi')?.value||''),telp1:($('#p_telp1')?.value||''),
+  telp2:($('#p_telp2')?.value||''),email:($('#p_email')?.value||''),
+  min_beli:parseFloat($('#p_minbeli')?.value||0)};
+ try{
+  const r=await api('POST','/api/pelanggan',body);
+  invalidateCache();
+  await pelanggan();
+  const out2=$('#p_hasil'); if(out2)out2.textContent='✅ Tersimpan: '+nama+' ('+r.kode+')';
+  setTimeout(()=>toggleBox('p_form',true),800);
+ }catch(e){if(out)out.textContent='Gagal: '+e.message}
 }
 let _lapF={dari:'',sampai:'',bulan:'',kelompok:'',sort:'desc',gabungan:false};
 function _lapQS(){

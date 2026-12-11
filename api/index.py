@@ -271,7 +271,7 @@ def handle(method, path, query_string="", body=None):
             return _json(list_barang(db, qs))
 
         if parsed_path == "/api/pelanggan" and method == "GET":
-            return _json(list_pelanggan(db))
+            return _json(list_pelanggan(db, qs))
 
         if parsed_path == "/api/pemasok" and method == "GET":
             return _json(db.fetchall("SELECT * FROM md_pemasok LIMIT 500"))
@@ -370,8 +370,58 @@ def list_barang(db, qs=None):
             "total_pages": total_pages, "q": q}
 
 
-def list_pelanggan(db):
-    return db.fetchall("SELECT * FROM md_pelanggan ORDER BY nama LIMIT 500")
+def _jenis_kode_pelanggan(kode):
+    """Jenis/prefix pelanggan dari kodenya: CUST / C / C.AGENT / CL / CS / ''.
+
+    Khusus C: hanya kode C<angka murni> (deret lama C2611xxx/C2612xxx);
+    CUST316, CL001, CS001, C.AGENT001 BUKAN jenis C.
+    """
+    k = str(kode or "").strip().upper()
+    if k.startswith("C.AGENT"):
+        return "C.AGENT"
+    if k.startswith("CUST"):
+        return "CUST"
+    if k.startswith("CL") and k[2:].isdigit():
+        return "CL"
+    if k.startswith("CS") and k[2:].isdigit():
+        return "CS"
+    if re.fullmatch(r"C[0-9]+", k):
+        return "C"
+    return ""
+
+
+def list_pelanggan(db, qs=None):
+    """Daftar pelanggan. Query opsional:
+      sort  : nama (default) | kode
+      arah  : asc (default)  | desc
+      jenis : CUST | C | C.AGENT | CL | CS (kosong/tak dikenal = semua)
+      q     : cari nama/kode (LIKE)
+    Bentuk hasil tetap ARRAY polos supaya Kasir & cache lama tidak rusak.
+    """
+    qs = qs or {}
+    sort = (jmul(qs, "sort", "nama") or "nama").strip().lower()
+    if sort not in ("nama", "kode"):
+        sort = "nama"
+    arah = (jmul(qs, "arah", "asc") or "asc").strip().lower()
+    arah_sql = "DESC" if arah == "desc" else "ASC"
+    jenis = (jmul(qs, "jenis", "") or "").strip().upper()
+    q = (jmul(qs, "q", "") or "").strip()
+    conds, args = [], []
+    if q:
+        like = f"%{q}%"
+        conds.append("(kode LIKE ? OR nama LIKE ?)")
+        args += [like, like]
+    sql = "SELECT * FROM md_pelanggan" + (" WHERE " + " AND ".join(conds) if conds else "")
+    rows = list(db.fetchall(sql, tuple(args)) or [])
+    if jenis in _JENIS_KODE_PELANGGAN:
+        rows = [r for r in rows if _jenis_kode_pelanggan((r or {}).get("kode")) == jenis]
+    if sort == "kode":
+        rows.sort(key=lambda r: (str((r or {}).get("kode") or "").upper()), reverse=(arah_sql == "DESC"))
+    else:
+        rows.sort(key=lambda r: (str((r or {}).get("nama") or "").upper(),
+                                 str((r or {}).get("kode") or "").upper()),
+                  reverse=(arah_sql == "DESC"))
+    return rows[:500]
 
 
 def get_transaksi(db, qs):
