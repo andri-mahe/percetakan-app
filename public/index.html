@@ -603,31 +603,75 @@ function resetFilterLaporan(){
  invalidateCache();
  laporan();
 }
-function _csvCell(v){return '"'+String(v??'').replace(/"/g,'""')+'"'}
+function _xmlCellTxt(v){return '<Cell><Data ss:Type="String">'+esc(String(v??''))+'</Data></Cell>'}
+function _xmlCellNum(v,fmt){const n=Number(v||0);return '<Cell ss:StyleID="'+(fmt||'Num')+'"><Data ss:Type="Number">'+(isFinite(n)?n:0)+'</Data></Cell>'}
+function _xmlRow(cells){return '<Row>'+cells.join('')+'</Row>'}
+function _xmlStyles(){
+ return '<Styles>'
+ +'<Style ss:ID="Title"><Font ss:Bold="1" ss:Size="14"/><Alignment ss:Vertical="Center"/></Style>'
+ +'<Style ss:ID="Head"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#0F3D5C" ss:Pattern="Solid"/><Alignment ss:Vertical="Center" ss:WrapText="1"/></Style>'
+ +'<Style ss:ID="Num"><NumberFormat ss:Format="#,##0"/></Style>'
+ +'<Style ss:ID="Rp"><NumberFormat ss:Format="&quot;Rp &quot;#,##0"/></Style>'
+ +'<Style ss:ID="NumB"><Font ss:Bold="1"/><NumberFormat ss:Format="#,##0"/></Style>'
+ +'<Style ss:ID="RpB"><Font ss:Bold="1"/><NumberFormat ss:Format="&quot;Rp &quot;#,##0"/></Style>'
+ +'</Styles>';
+}
 async function exportLaporanExcel(){
  const d=window._laporan||await apiGet('/api/laporan');
- const lines=[];
- const sheet=(title,headers,rows)=>{
-  lines.push([_csvCell(title)]);
-  lines.push(headers.map(_csvCell).join(';'));
-  rows.forEach(r=>lines.push(r.map(_csvCell).join(';')));
-  lines.push([]);
+ const rows=[];
+ const section=(title,headers,kind,dataRows)=>{
+  rows.push('<Row ss:Height="22"><Cell ss:MergeAcross="'+(headers.length-1)+'" ss:StyleID="Title"><Data ss:Type="String">'+esc(title)+'</Data></Cell></Row>');
+  rows.push(_xmlRow(headers.map(h=>'<Cell ss:StyleID="Head"><Data ss:Type="String">'+esc(h)+'</Data></Cell>')));
+  dataRows.forEach(r=>{
+   rows.push(_xmlRow(r.map((v,i)=>{
+    const k=(kind&&kind[i])||'txt';
+    if(k==='rp')return _xmlCellNum(v,'Rp');
+    if(k==='rpb')return _xmlCellNum(v,'RpB');
+    if(k==='num')return _xmlCellNum(v,'Num');
+    if(k==='numb')return _xmlCellNum(v,'NumB');
+    return _xmlCellTxt(v);
+   })));
+  });
+  rows.push('<Row/>');
  };
- sheet('Keuangan Bulanan — Gabungan (semua produk + jasa)',['Bulan','Transaksi','Penjualan Barang','Jasa Desain','Biaya Lain','Diskon','Total Keseluruhan','Selisih'],
-  (d.per_bulan||[]).map(x=>[x.bulan,x.jml,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.selisih]));
- sheet('Bulanan per Kelompok (MMT/Xerox/Jasa/...)',['Bulan','Kode Kelompok','Nama Kelompok','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Total','Selisih'],
+ const colsXml=widths=>widths.map(w=>'<Column ss:Width="'+w+'"/>').join('');
+ // 1) Keuangan Bulanan gabungan
+ const s1head=['Bulan','Transaksi','Penjualan Barang','Jasa Desain','Biaya Lain','Diskon','Total Keseluruhan','Selisih'];
+  const s1kind=['txt','num','rp','rp','rp','rp','rpb','numb'];
+ const s1rows=(d.per_bulan||[]).map(x=>[x.bulan,x.jml,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.selisih]);
+ section('Keuangan Bulanan — Gabungan (semua produk + jasa)',s1head,s1kind,s1rows);
+ // 2) Bulanan per kelompok
+ section('Bulanan per Kelompok (MMT/Xerox/Jasa/...)',['Bulan','Kode Kelompok','Nama Kelompok','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Total','Selisih'],['txt','txt','txt','num','rp','rp','rp','rp','rpb','numb'],
   (d.per_kel_bulanan||[]).map(x=>[x.bulan,x.kodekelompok,x.namakelompok,x.jmltrx,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.penjualan_barang-(x.total-(x.jasa+x.biaya_lain-x.diskon))]));
- sheet('Produk per Kelompok — Bulanan',['Bulan','Kelompok','Produk','Kode Barang','Qty','Subtotal'],
+ // 3) Produk per kelompok bulanan
+ section('Produk per Kelompok — Bulanan',['Bulan','Kelompok','Produk','Kode Barang','Qty','Subtotal'],['txt','txt','txt','txt','num','rp'],
   (d.per_kel_bulanan||[]).flatMap(x=>(x.produk||[]).map(p=>[x.bulan,x.kodekelompok+' '+x.namakelompok,p.namabarang,p.kodebarang,p.qty,p.subtotal])));
- sheet('Pendapatan per Barang',['Kode Barang','Nama Barang','Transaksi','Qty Terjual','Total Pendapatan Barang'],
+ // 4) Pendapatan per barang
+ section('Pendapatan per Barang',['Kode Barang','Nama Barang','Transaksi','Qty Terjual','Total Pendapatan Barang'],['txt','txt','num','num','rp'],
   (d.per_barang||[]).map(x=>[x.kodebarang,x.namabarang,x.jml_transaksi,x.qty,x.pendapatan_barang]));
- sheet('Laporan per Hari — Gabungan',['Tanggal','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Omzet (Total)','Selisih'],
+ // 5) Per hari gabungan
+ section('Laporan per Hari — Gabungan',['Tanggal','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Omzet (Total)','Selisih'],['txt','num','rp','rp','rp','rp','rpb','numb'],
   (d.per_hari||[]).map(x=>[x.tgl,x.jml,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.omzet,x.selisih]));
- sheet('Harian per Kelompok (MMT/Xerox/Jasa/...)',['Tanggal','Kode Kelompok','Nama Kelompok','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Total','Selisih'],
+ // 6) Harian per kelompok
+ section('Harian per Kelompok (MMT/Xerox/Jasa/...)',['Tanggal','Kode Kelompok','Nama Kelompok','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Total','Selisih'],['txt','txt','txt','num','rp','rp','rp','rp','rpb','numb'],
   (d.per_kel_harian||[]).map(x=>[x.tgl,x.kodekelompok,x.namakelompok,x.jmltrx,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.penjualan_barang-(x.total-(x.jasa+x.biaya_lain-x.diskon))]));
- sheet('Produk per Kelompok — Harian',['Tanggal','Kelompok','Produk','Kode Barang','Qty','Subtotal'],
+ // 7) Produk per kelompok harian
+ section('Produk per Kelompok — Harian',['Tanggal','Kelompok','Produk','Kode Barang','Qty','Subtotal'],['txt','txt','txt','txt','num','rp'],
   (d.per_kel_harian||[]).flatMap(x=>(x.produk||[]).map(p=>[x.tgl,x.kodekelompok+' '+x.namakelompok,p.namabarang,p.kodebarang,p.qty,p.subtotal])));
- const blob=new Blob(['\ufeff'+lines.join('\n')],{type:'application/vnd.ms-excel;charset=utf-8'});
+ const allWidths=[110,190,300,170,150,120,160,110,150,90,110,80];
+ const xml='<?xml version="1.0" encoding="UTF-8"?>'
+  +'<?mso-application progid="Excel.Sheet"?>'
+  +'<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"'
+  +' xmlns:o="urn:schemas-microsoft-com:office:office"'
+  +' xmlns:x="urn:schemas-microsoft-com:office:excel"'
+  +' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"'
+  +' xmlns:html="http://www.w3.org/TR/REC-html40">'
+  +_xmlStyles()
+  +'<Worksheet ss:Name="Laporan Percetakan"><Table>'
+  +colsXml(allWidths)
+  +rows.join('')
+  +'</Table></Worksheet></Workbook>';
+ const blob=new Blob(['\ufeff'+xml],{type:'application/vnd.ms-excel;charset=utf-8'});
  const a=document.createElement('a'); a.href=URL.createObjectURL(blob);
  a.download='laporan-percetakan.xls'; document.body.appendChild(a); a.click(); a.remove();
  setTimeout(()=>URL.revokeObjectURL(a.href),2000);
