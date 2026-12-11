@@ -251,12 +251,14 @@ def handle(method, path, query_string="", body=None):
 
         m = re.match(r"^/cetak/(.+)$", parsed_path)
         if m and method == "GET":
-            return cetak(db, m.group(1))
+            _auto = (jmul(qs, "print", "") or "").lower() in ("1", "true", "yes")
+            return cetak(db, m.group(1), auto_print=_auto)
 
         if method == "GET" and parsed_path in ("/api/cetak", "/cetak"):
             _cid = jmul(qs, "id", "")
             if _cid:
-                return cetak(db, _cid)
+                _auto = (jmul(qs, "print", "") or "").lower() in ("1", "true", "yes")
+                return cetak(db, _cid, auto_print=_auto)
             return _json({"error": "id kosong"}, 400)
 
         if parsed_path == "/api/health" and method == "GET":
@@ -739,7 +741,7 @@ def laporan(db, qs=None):
             "kelompok": daftar_kelompok}
 
 
-def cetak(db, notrans):
+def cetak(db, notrans, auto_print=False):
     t = db.fetchone("SELECT * FROM transaksi WHERE notrans=?", (notrans,))
     if not t:
         return 404, "text/html; charset=utf-8", b"<h1>Transaksi tidak ditemukan</h1>"
@@ -750,13 +752,14 @@ def cetak(db, notrans):
         f"<td>{H2.escape(str(x.get('satuanjual') or ''))}</td><td>{float(x.get('hrg_terjual') or 0):,.0f}</td></tr>"
         for x in d)
     subtotal_barang = sum(float(x.get('subtotal') or 0) for x in d)
+    _auto_script = "<script>window.addEventListener('load',function(){setTimeout(function(){window.print()},150)})</script>" if auto_print else ""
     html = f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Faktur {H2.escape(notrans)}</title>
 <style>body{{font-family:Arial;margin:24px;color:#111}} h1{{margin:0}} .mut{{color:#555}} table{{width:100%;border-collapse:collapse}} th,td{{border-bottom:1px solid #ddd;padding:6px}} @media print{{button{{display:none}}}}</style></head><body>
 <h1>Percetakan</h1><p class="mut">Faktur {H2.escape(notrans)} — {H2.escape(str(t.get('tgltrans')))}</p>
 <p>Pelanggan: <b>{H2.escape(str(p.get('nama') or t.get('kodepelanggan') or '-'))}</b><br>{H2.escape(str(p.get('alamat') or ''))} {H2.escape(str(p.get('kota') or ''))}</p>
 <table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Subtotal</th></tr>{rows}</table>
 <p>Subtotal barang: Rp {subtotal_barang:,.0f}<br>Jasa desain: {float(t.get('jasadesain') or 0):,.0f} &nbsp; Biaya lain: {float(t.get('biayalain') or 0):,.0f} &nbsp; Diskon: {float(t.get('diskon') or 0):,.0f}</p><h3>Total: Rp {float(t.get('total') or 0):,.0f}</h3>
-<button onclick="window.print()">Cetak</button></body></html>"""
+<button onclick="window.print()">Cetak</button>{_auto_script}</body></html>"""
     return 200, "text/html; charset=utf-8", html.encode()
 
 

@@ -189,7 +189,7 @@ async function kasir(){
  +'<div class="actions"><button type="button" class="btn" onclick="addCart()">+ Tambah ke keranjang</button></div>'
  +'<h4 class="sec">Keranjang</h4>'
  +'<div id="cartBox"></div>'
- +'<div class="actions"><button type="button" class="btn2" onclick="renderCart()">Hitung ulang</button> <button type="button" class="btn" onclick="simpanTransaksi()">Simpan Transaksi</button></div>'
+ +'<div class="actions"><button type="button" class="btn2" onclick="renderCart()">Hitung ulang</button> <button type="button" class="btn" onclick="simpanTransaksi()">Simpan Transaksi</button> <button type="button" class="btn" onclick="simpanDanPrint()">Simpan Transaksi &amp; Print</button></div>'
  +'<div id="hasil"></div></div>';
  window._barang=b; cart=[];
  renderPelangganOptions(''); renderBarangOptions('');
@@ -362,6 +362,22 @@ async function simpanTransaksi(){
  invalidateCache();
  $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/api/cetak?id='+encodeURIComponent(r.notrans)+'" target="_blank" onclick="resetFormKasirTotal()">Cetak faktur</a></div>';
  cart=[];renderCart();
+}
+async function simpanDanPrint(){
+ // Sekali tekan: simpan transaksi, langsung buka faktur dengan auto-print
+ // (?print=1 membuat halaman faktur memanggil window.print() sendiri, jatuh
+ // ke printer default pengguna), lalu form Kasir di-reset total.
+ if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
+ const pel=$('#t_pel')?.value||'';
+ if(!pel){$('#hasil').innerHTML='<p class="err">Pilih pelanggan dulu (atau tambah pelanggan baru).</p>';return}
+ const body={tgltrans:$('#t_tgl').value,kodepelanggan:pel,jasadesain:parseFloat($('#t_jasa')?.value||0),biayalain:parseFloat($('#t_lain')?.value||0),detil:cart};
+ let r;
+ try{ r=await api('POST','/api/transaksi',body); }
+ catch(e){ $('#hasil').innerHTML='<p class="err">Gagal menyimpan: '+esc(e.message)+'</p>'; return }
+ invalidateCache();
+ window.open('/api/cetak?id='+encodeURIComponent(r.notrans)+'&print=1','_blank');
+ resetFormKasirTotal();
+ $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan &amp; faktur dibuka untuk print: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+'</div>';
 }
 let _brgPage=1, _brgPerPage=10, _brgTotalPages=1, _brgQ='';
 function _normBarang(resp){
