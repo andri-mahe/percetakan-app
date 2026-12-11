@@ -242,6 +242,46 @@ function pratinjauItem(){
  const sub=hrg*jmlEf;
  el.textContent='Pratinjau: '+jmlEf+' x '+rp(hrg)+' = '+rp(sub)+(pj>0&&lb>0?(' (panjang×lebar='+pj+'×'+lb+')'):'');
 }
+function _setVal(sel,v){const el=$(sel); if(el)el.value=v}
+function resetTambahItem(){
+ // Habis item dimasukkan ke keranjang: bagian "Tambah item" + biaya
+ // tambahan (Jasa Desain & Biaya Lain) dikosongkan. Pelanggan, keranjang,
+ // dan tanggal TIDAK disentuh supaya user bisa langsung lanjut input item
+ // berikutnya untuk transaksi yang sama.
+ const cari=$('#t_cari_brg'); if(cari)cari.value='';
+ const pesanan=$('#t_pesanan'); if(pesanan)pesanan.value='';
+ $('#t_jml')&&($('#t_jml').value=1);
+ $('#t_pj')&&($('#t_pj').value='');
+ $('#t_lb')&&($('#t_lb').value='');
+ $('#t_hrg')&&($('#t_hrg').value=0);
+ $('#t_jasa')&&($('#t_jasa').value=0);
+ $('#t_lain')&&($('#t_lain').value=0);
+ renderBarangOptions(''); // barang terpilih kembali ke pilihan pertama
+ pilihBarang(); pratinjauItem(); renderCart();
+ const tj=$('#t_jml'); if(tj)tj.focus();
+}
+function resetFormKasirTotal(){
+ // Setelah "Cetak faktur" diklik: SELURUH form kosong lagi, KECUALI tanggal
+ // yang tetap otomatis hari ini. Ini mencegah tertinggalnya sisa
+ // transaksi sebelumnya (pelanggan/biaya/barang lama) ke transaksi baru.
+ cart=[];
+ const tgl=$('#t_tgl'); if(tgl)tgl.value=new Date().toISOString().slice(0,10);
+ $('#t_jasa')&&($('#t_jasa').value=0);
+ $('#t_lain')&&($('#t_lain').value=0);
+ const cp=$('#t_cari_pel'); if(cp)cp.value='';
+ renderPelangganOptions('');
+ const pelSel=$('#t_pel'); if(pelSel)pelSel.value='';
+ pilihPelangganInfo();
+ const cb=$('#t_cari_brg'); if(cb)cb.value='';
+ const pesanan=$('#t_pesanan'); if(pesanan)pesanan.value='';
+ $('#t_jml')&&($('#t_jml').value=1);
+ $('#t_pj')&&($('#t_pj').value='');
+ $('#t_lb')&&($('#t_lb').value='');
+ $('#t_hrg')&&($('#t_hrg').value=0);
+ renderBarangOptions('');
+ pilihBarang(); pratinjauItem(); renderCart();
+ const hs=$('#hasil'); if(hs)hs.innerHTML='';
+}
 function addCart(){
  const sel=$('#t_brg'); const x=window._barang.find(v=>v.kode===sel.value);
  if(!x){$('#hasil').innerHTML='<p class="err">Pilih barang dulu (atau tambah barang baru).</p>';return}
@@ -249,8 +289,7 @@ function addCart(){
  let hrg=parseFloat($('#t_hrg')?.value||0); if(!hrg)hrg=x.hrg_jual;
  let jmlEf=jml; if(pj>0&&lb>0&&x.kodesatuan==='MTR') jmlEf=jml*pj*lb;
  cart.push({kodebarang:x.kode,namapesanan:($('#t_pesanan')?.value||x.nama),satuanjual:x.kodesatuan,jmljual:jmlEf,panjang:pj,lebar:lb,hrg_beli:x.hrg_beli,hrg_jual:hrg,hrg_terjual:hrg*jmlEf,subtotal:hrg*jmlEf});
- renderCart();
- const tj=$('#t_jml'); if(tj)tj.value=1;
+ resetTambahItem();
 }
 function renderCart(){
  const jasa=parseFloat($('#t_jasa')?.value||0), lain=parseFloat($('#t_lain')?.value||0);
@@ -267,7 +306,7 @@ async function simpanTransaksi(){
  const body={tgltrans:$('#t_tgl').value,kodepelanggan:pel,jasadesain:parseFloat($('#t_jasa')?.value||0),biayalain:parseFloat($('#t_lain')?.value||0),detil:cart};
  const r=await api('POST','/api/transaksi',body);
  invalidateCache();
- $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/api/cetak?id='+encodeURIComponent(r.notrans)+'" target="_blank">Cetak faktur</a></div>';
+ $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/api/cetak?id='+encodeURIComponent(r.notrans)+'" target="_blank" onclick="resetFormKasirTotal()">Cetak faktur</a></div>';
  cart=[];renderCart();
 }
 let _brgPage=1, _brgPerPage=10, _brgTotalPages=1, _brgQ='';
