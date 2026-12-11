@@ -76,7 +76,7 @@ globalThis.fetch = async function (u, opts) {
   check('simpan&print: POST /api/transaksi terkirim', !!postCall, __fetchCalls);
   const sent = postCall ? JSON.parse(postCall.opts.body || '{}') : {};
   check('simpan&print: body pelanggan+detil benar', sent.kodepelanggan === 'CUST900' && Array.isArray(sent.detil) && sent.detil.length === 1, sent);
-  check('simpan&print: faktur dibuka dengan print=1', __opened.length === 1 && __opened[0] === '/api/cetak?id=' + __savedNotrans + '&print=1', __opened);
+  check('simpan&print: nota dibuka sebagai preview modal (iframe, tanpa tab baru)', reg('#notaFrame').src === '/api/cetak?id=' + __savedNotrans && __opened.length === 0 && !reg('#boxNota').classList.contains('hidden'), [reg('#notaFrame').src, __opened]);
   check('simpan&print: keranjang dikosongkan', (cart || []).length === 0, cart);
   check('simpan&print: dropdown pelanggan kosong lagi', reg('#t_pel').value === '', reg('#t_pel').value);
   check('simpan&print: banner hasil tetap menampilkan notrans', reg('#hasil').innerHTML.includes(__savedNotrans) || reg('#page').innerHTML.includes('ZZTRX'), reg('#hasil').innerHTML.slice(0, 200));

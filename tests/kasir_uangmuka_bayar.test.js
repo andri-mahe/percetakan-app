@@ -95,7 +95,7 @@ let __item = { kodebarang: 'BRG900', namapesanan: 'Banner uji', satuanjual: 'PCS
   check('simpan&print: body uangmuka=5000', Number(sent.uangmuka) === 5000, sent);
   check('simpan&print: body bayar=10000', Number(sent.bayar) === 10000, sent);
   check('simpan&print: body kembalian=0', Number(sent.kembalian || 0) === 0, sent);
-  check('simpan&print: print dibuka', __opened.length === 1 && __opened[0].includes('&print=1'), __opened);
+  check('simpan&print: nota dibuka sebagai preview modal (iframe, tanpa tab baru)', reg('#notaFrame').src === '/api/cetak?id=' + __savedNotrans && __opened.length === 0 && !reg('#boxNota').classList.contains('hidden'), [reg('#notaFrame').src, __opened]);
 
   // simpanTransaksi biasa juga mengirim ketiganya (kasus lebih bayar)
   reg('#t_pel').value = 'CUST900';

@@ -40,6 +40,12 @@ label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
 .totbar b{white-space:nowrap}
 .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
 .addbox{border:1px dashed #cbd5e1;border-radius:10px;padding:12px;margin-top:10px;background:#fbfcfe}
+.modal-backdrop{position:fixed;inset:0;background:rgba(15,23,42,.55);z-index:50;display:flex;align-items:flex-start;justify-content:center;padding:20px 12px;overflow-y:auto}
+.modal-backdrop.hidden{display:none}
+.modal-box{background:#fff;border-radius:14px;max-width:460px;width:100%;padding:16px;box-shadow:0 18px 50px rgba(0,0,0,.35)}
+.modal-box h4{margin:2px 0 10px;font-size:16px}
+.modal-box iframe{width:100%;height:520px;border:1px solid #e2e8f0;border-radius:10px;background:#fff}
+.modal-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
 .addbox .mini{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch}
 .addbox .mini input{flex:1 1 170px;min-width:0;width:auto}
 .addbox .mini select{flex:0 0 110px;width:auto}
@@ -192,7 +198,9 @@ async function kasir(){
  +'<h4 class="sec">Keranjang</h4>'
  +'<div id="cartBox"></div>'
  +'<div class="actions"><button type="button" class="btn2" onclick="renderCart()">Hitung ulang</button> <button type="button" class="btn" onclick="simpanTransaksi()">Simpan Transaksi</button> <button type="button" class="btn" onclick="simpanDanPrint()">Simpan Transaksi &amp; Print</button></div>'
- +'<div id="hasil"></div></div>';
+ +'<div id="hasil"></div>'
+ +'<div id="boxNota" class="modal-backdrop hidden"><div class="modal-box"><h4>Pratinjau Nota — <span id="notaJudul"></span></h4><div id="areaCetak"><iframe id="notaFrame" title="Pratinjau nota"></iframe></div><div class="modal-actions"><button type="button" class="btn" onclick="cetakDariPreview()">Print</button><button type="button" class="btn2" onclick="tutupPratinjauNota()">Tutup</button><a id="notaLinkTab" href="#" target="_blank" rel="noopener">Buka di tab baru</a></div></div></div>'
+ +'</div>';
  window._barang=b; cart=[];
  renderPelangganOptions(''); renderBarangOptions('');
  pilihBarang(); pilihPelangganInfo(); renderCart(); pratinjauItem();
@@ -372,10 +380,26 @@ async function simpanTransaksi(){
  $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/api/cetak?id='+encodeURIComponent(r.notrans)+'" target="_blank" onclick="resetFormKasirTotal()">Cetak faktur</a></div>';
  cart=[];renderCart();
 }
+function bukaPratinjauNota(notrans){
+ // Preview nota DI DALAM halaman Kasir (modal + iframe), bukan tab baru.
+ // Pengguna tetap di aplikasi; dialog print Chrome muncul saat Print diklik.
+ const fr=$('#notaFrame'); if(fr)fr.src='/api/cetak?id='+encodeURIComponent(notrans);
+ const j=$('#notaJudul'); if(j)j.textContent=notrans;
+ const lk=$('#notaLinkTab'); if(lk)lk.href='/api/cetak?id='+encodeURIComponent(notrans);
+ const box=$('#boxNota'); if(box)box.classList.remove('hidden');
+}
+function cetakDariPreview(){
+ const fr=$('#notaFrame');
+ try{ if(fr&&fr.contentWindow)fr.contentWindow.print(); }catch(e){ window.print(); }
+}
+function tutupPratinjauNota(){
+ const box=$('#boxNota'); if(box)box.classList.add('hidden');
+ const fr=$('#notaFrame'); if(fr)fr.src='';
+}
 async function simpanDanPrint(){
- // Sekali tekan: simpan transaksi, langsung buka faktur dengan auto-print
- // (?print=1 membuat halaman faktur memanggil window.print() sendiri, jatuh
- // ke printer default pengguna), lalu form Kasir di-reset total.
+ // Sekali tekan: simpan transaksi, lalu buka preview nota di dalam Kasir.
+ // Tombol Print di modal memanggil print() pada iframe (dialog print Chrome
+ // ke printer default). Form Kasir tetap di-reset total setelah simpan.
  if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
  const pel=$('#t_pel')?.value||'';
  if(!pel){$('#hasil').innerHTML='<p class="err">Pilih pelanggan dulu (atau tambah pelanggan baru).</p>';return}
@@ -384,9 +408,9 @@ async function simpanDanPrint(){
  try{ r=await api('POST','/api/transaksi',body); }
  catch(e){ $('#hasil').innerHTML='<p class="err">Gagal menyimpan: '+esc(e.message)+'</p>'; return }
  invalidateCache();
- window.open('/api/cetak?id='+encodeURIComponent(r.notrans)+'&print=1','_blank');
+ bukaPratinjauNota(r.notrans);
  resetFormKasirTotal();
- $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan &amp; faktur dibuka untuk print: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+'</div>';
+ $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' (nota terbuka di pratinjau layar ini)</div>';
 }
 let _brgPage=1, _brgPerPage=10, _brgTotalPages=1, _brgQ='';
 function _normBarang(resp){
