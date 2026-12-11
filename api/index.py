@@ -811,7 +811,10 @@ def cetak(db, notrans, auto_print=False):
 <style>
 @page {{ size: 80mm auto; margin: 0; }}
 * {{ box-sizing: border-box; }}
-body {{ font-family: "Courier New", monospace; margin: 0; padding: 6mm 4mm; color: #000; background:#fff; }}
+/* Lebar body dipaku 80mm (bukan cuma @page) supaya preview Chrome pun
+   tampil sempit seperti struk, tidak melebar ke A4. Chrome sering
+   mengabaikan @page size untuk Save as PDF / printer biasa. */
+body {{ font-family: "Courier New", monospace; margin: 0 auto; width: 80mm; max-width: 80mm; padding: 6mm 4mm; color: #000; background:#fff; }}
 .logo {{ text-align:center; margin:0 0 2mm; }}
 .logo img {{ width: 62mm; height:auto; image-rendering: pixelated; }}
 .hdr {{ text-align:center; font-size: 3.4mm; line-height:1.35; }}
