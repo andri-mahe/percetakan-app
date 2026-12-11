@@ -742,24 +742,111 @@ def laporan(db, qs=None):
 
 
 def cetak(db, notrans, auto_print=False):
+    """Nota thermal 80mm seperti struk lama (semua jalur print memakai ini).
+
+    Logo hitam-putih (public/logo-thermal.png, mode '1') di atas, lalu
+    header toko, #notrans, tanggal DD/MM/YYYY jam, pelanggan, item, ringkasan
+    (Total Jenis/Subtotal/Uang Muka/Bayar/Kekurangan), info transfer, penutup.
+    Uang Muka = kolom bayar transaksi; Bayar selalu 0 (kasir tidak input);
+    Kekurangan = total - bayar. auto_print hanya menambah script window.print.
+    """
     t = db.fetchone("SELECT * FROM transaksi WHERE notrans=?", (notrans,))
     if not t:
         return 404, "text/html; charset=utf-8", b"<h1>Transaksi tidak ditemukan</h1>"
     p = db.fetchone("SELECT * FROM md_pelanggan WHERE kode=?", (t.get("kodepelanggan") or "",)) or {}
     d = db.fetchall("SELECT * FROM transaksi_detil WHERE notrans=? ORDER BY id", (notrans,))
-    rows = "".join(
-        f"<tr><td>{H2.escape(str(x.get('namapesanan') or ''))}</td><td>{x.get('jmljual')}</td>"
-        f"<td>{H2.escape(str(x.get('satuanjual') or ''))}</td><td>{float(x.get('hrg_terjual') or 0):,.0f}</td></tr>"
-        for x in d)
-    subtotal_barang = sum(float(x.get('subtotal') or 0) for x in d)
+
+    def _num(v):
+        try:
+            return float(v or 0)
+        except Exception:
+            return 0.0
+
+    def _rp(v):
+        # Format ribuan Indonesia: 34250 -> "34.250"
+        return f"{_num(v):,.0f}".replace(",", ".")
+
+    def _qty(v):
+        try:
+            f = float(v or 0)
+        except Exception:
+            return str(v or 0)
+        return str(int(f)) if f == int(f) else ("%g" % f)
+
+    def _tgl(v):
+        s = str(v or "")
+        # DB menyimpan YYYY-MM-DD; struk lama memakai DD/MM/YYYY (+ jam bila ada)
+        if len(s) >= 10 and s[4] == "-" and s[7] == "-":
+            return f"{s[8:10]}/{s[5:7]}/{s[0:4]}" + ((" " + s[11:19]) if len(s) > 10 else "")
+        return s
+
+    esc = lambda s: H2.escape(str(s or ""))
+    sep = "-" * 42
+    lines = []
+    for x in d:
+        nama = esc(x.get("namapesanan") or "") or "-"
+        jml = esc(_qty(x.get("jmljual")))
+        sub = _rp(x.get("subtotal"))
+        pj = _num(x.get("panjang"))
+        # Format lama: "1 x 1(cetak 8) : 32.000" -> qty x panjang(satuan) : subtotal
+        rinc = "%s x %s(%s) : %s" % (jml, esc(_qty(pj) if pj else "1"),
+                                    esc(x.get("satuanjual") or ""), sub)
+        lines.append(
+            '<div class="item"><div>%s</div><div>%s</div></div>' % (nama, rinc))
+    jasa = _num(t.get("jasadesain"))
+    lain = _num(t.get("biayalain"))
+    disk = _num(t.get("diskon"))
+    if jasa > 0:
+        lines.append('<div class="item"><div>Jasa Desain -</div><div>1 x 1(PCS) : %s</div></div>' % _rp(jasa))
+    if lain > 0:
+        lines.append('<div class="item"><div>Biaya Lain -</div><div>1 x 1(PCS) : %s</div></div>' % _rp(lain))
+    total_jenis = len(d) + (1 if jasa > 0 else 0) + (1 if lain > 0 else 0)
+    subtotal = sum(_num(x.get("subtotal")) for x in d) + jasa + lain - disk
+    total = _num(t.get("total")) or subtotal
+    uang_muka = _num(t.get("bayar"))
+    kekurangan = total - uang_muka
+    cust = esc(p.get("nama") or t.get("kodepelanggan") or "-")
     _auto_script = "<script>window.addEventListener('load',function(){setTimeout(function(){window.print()},150)})</script>" if auto_print else ""
-    html = f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Faktur {H2.escape(notrans)}</title>
-<style>body{{font-family:Arial;margin:24px;color:#111}} h1{{margin:0}} .mut{{color:#555}} table{{width:100%;border-collapse:collapse}} th,td{{border-bottom:1px solid #ddd;padding:6px}} @media print{{button{{display:none}}}}</style></head><body>
-<h1>Percetakan</h1><p class="mut">Faktur {H2.escape(notrans)} — {H2.escape(str(t.get('tgltrans')))}</p>
-<p>Pelanggan: <b>{H2.escape(str(p.get('nama') or t.get('kodepelanggan') or '-'))}</b><br>{H2.escape(str(p.get('alamat') or ''))} {H2.escape(str(p.get('kota') or ''))}</p>
-<table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Subtotal</th></tr>{rows}</table>
-<p>Subtotal barang: Rp {subtotal_barang:,.0f}<br>Jasa desain: {float(t.get('jasadesain') or 0):,.0f} &nbsp; Biaya lain: {float(t.get('biayalain') or 0):,.0f} &nbsp; Diskon: {float(t.get('diskon') or 0):,.0f}</p><h3>Total: Rp {float(t.get('total') or 0):,.0f}</h3>
-<button onclick="window.print()">Cetak</button>{_auto_script}</body></html>"""
+    html = f"""<!DOCTYPE html><html lang="id"><head><meta charset="utf-8"><title>Faktur {esc(notrans)}</title>
+<style>
+@page {{ size: 80mm auto; margin: 0; }}
+* {{ box-sizing: border-box; }}
+body {{ font-family: "Courier New", monospace; margin: 0; padding: 6mm 4mm; color: #000; background:#fff; }}
+.logo {{ text-align:center; margin:0 0 2mm; }}
+.logo img {{ width: 62mm; height:auto; image-rendering: pixelated; }}
+.hdr {{ text-align:center; font-size: 3.4mm; line-height:1.35; }}
+.hdr .toko {{ font-weight:bold; font-size: 4.2mm; }}
+.sep {{ font-size: 3mm; letter-spacing: 1px; margin: 2mm 0; text-align:center; }}
+.row {{ font-size: 3.4mm; line-height:1.4; }}
+.item {{ font-size: 3.4mm; line-height:1.4; margin-bottom:1mm; }}
+.item div:first-child {{ white-space: nowrap; overflow:hidden; text-overflow: ellipsis; }}
+.sum {{ font-size: 3.4mm; line-height:1.5; }}
+.sum td:first-child {{ padding-right: 2mm; white-space: nowrap; }}
+.pay {{ font-size: 3.2mm; line-height:1.4; text-align:center; }}
+.btn {{ display:block; margin:4mm auto 0; font-size:4mm; padding:2mm 6mm; }}
+@media print {{ .btn {{ display:none; }} body {{ padding: 2mm 3mm; }} }}
+</style></head><body>
+<div class="logo"><img src="/logo-thermal.png" alt="Selomukti Digital Printing"></div>
+<div class="hdr"><div class="toko">Selomukti Digital Printing</div>
+<div>Ngangkruk, Selokaton, Kec. Gondangrejo, Kabupaten Karanganyar, Jawa Tengah 57188</div>
+<div>Email : selomukti1@gmail.com</div></div>
+<div class="sep">{sep}</div>
+<div class="row"><div>#{esc(notrans)}</div>
+<div>Tgl. Order :{esc(_tgl(t.get('tgltrans')))}</div>
+<div>Cust : {cust}</div></div>
+<div class="sep">{sep}</div>
+{''.join(lines)}
+<div class="sep">{sep}</div>
+<table class="sum"><tr><td>Total Jenis :</td><td>{total_jenis}</td></tr>
+<tr><td>Subtotal :</td><td>{_rp(subtotal)}</td></tr></table>
+<div class="sep">{sep}</div>
+<table class="sum"><tr><td>Uang Muka :</td><td>{_rp(uang_muka)}</td></tr>
+<tr><td>Bayar :</td><td>0</td></tr>
+<tr><td>Kekurangan :</td><td>{_rp(kekurangan)}</td></tr></table>
+<div class="sep">{sep}</div>
+<div class="pay">Pembayaran transfer melalui No Rek BSI 7002133185 / an : MUSTOFA<br>---Terima Kasih---</div>
+<div class="sep">{sep}</div>
+<button class="btn" onclick="window.print()">Cetak</button>{_auto_script}</body></html>"""
     return 200, "text/html; charset=utf-8", html.encode()
 
 
