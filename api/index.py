@@ -777,7 +777,8 @@ def post_barang(db, body):
 # Jenis kode pelanggan yang bisa dipilih admin di Kasir.
 # Keterangan resmi admin:
 #   CUST    = pelanggan lama (katalog awal web CUST001..CUST316)
-#   C       = pelanggan baru (C### mulai dari 1, terpisah dari kode lama C2611xxx)
+#   C       = pelanggan baru — TETAP ikut deret lama C2611xxx/C2612xxx
+#             (saat ini tertinggi C2612001, jadi berikutnya C2612002)
 #   C.AGENT = pelanggan broker/diskon (C.AGENT001..)
 #   CL      = pelanggan baru yang ditawari/dichat langsung oleh admin (CL001..)
 #   CS      = pelanggan lama BUMDes/Anton (CS001..)
@@ -793,13 +794,14 @@ _JENIS_KODE_PELANGGAN = {
 def _kode_pelanggan_num(k, prefix):
     """Angka urut dari kode pelanggan untuk prefix tertentu, atau None.
 
-    C baru khusus 1-3 digit (C001, C042, C999) supaya TIDAK ikut deret lama
-    Firebird C2611001/C26112026 (7 digit). Deret lama tetap dipertahankan,
-    tidak pernah disentuh generator ini.
+    Khusus prefix "C": SEMUA kode C<angka> dihitung (termasuk deret lama
+    Firebird C2611001/C26112001 yang 7 digit), karena pelanggan baru jenis
+    C memang diminta Lanjut deret lama itu. Kode CUST/CL/CS/C.AGENT tidak
+    ikut (suffix-nya bukan angka murni untuk pola C).
     """
     k = str(k or "").upper()
     if prefix == "C":
-        m = re.fullmatch(r"C([0-9]{1,3})", k)
+        m = re.fullmatch(r"C([0-9]+)", k)
         return int(m.group(1)) if m else None
     if prefix == "C.AGENT":
         m = re.fullmatch(r"C\.AGENT([0-9]+)", k)
@@ -813,11 +815,10 @@ def _kode_pelanggan_num(k, prefix):
 def _generate_kode_pelanggan(db, jenis="CUST"):
     """Generate kode otomatis berikutnya untuk satu jenis/prefix.
 
-    Nomor dihitung dari kode numerik murni dengan prefix YG SAMA persis,
-    supaya tidak tabrakan dengan kode lama C2611xxx / kode manual admin:
       - CUST###   -> dari MAX angka CUST yang ada (saat ini 316 -> CUST317)
-      - C###      -> khusus C001, C042, C999 (1-3 digit); TIDAK memakai
-                     deret lama C2611001 (7 digit)
+      - C#######  -> LANJUT deret lama: MAX angka dari semua C<angka>
+                     (tertinggi sekarang C2612001 -> berikutnya C2612002),
+                     lebar minimum 7 digit supaya formatnya sama persis.
       - C.AGENT###-> dari kode C.AGENT<angka>
       - CL###/CS###-> dari kode CL<angka> / CS<angka>
     """
@@ -833,9 +834,10 @@ def _generate_kode_pelanggan(db, jenis="CUST"):
     n = best
     while True:
         n += 1
-        kode = f"{prefix}{n:03d}"
-        if prefix == "C" and n > 999:
-            kode = f"C{n}"  # C1000 dst. bila C001..C999 habis; tetap >=4 char, tidak bentrok C2611xxx (7 digit)
+        if prefix == "C":
+            kode = f"C{n:07d}"  # deret lama: C2611339, C2612001, C2612002, ...
+        else:
+            kode = f"{prefix}{n:03d}"
         if not db.fetchone("SELECT kode FROM md_pelanggan WHERE kode=?", (kode,)):
             return kode
 
