@@ -159,14 +159,16 @@ function toggleBox(id,forceClose){
  }
 }
 function _lblPel(x){return esc(x.nama)+' ('+esc(x.kode)+')'}
-function renderPelangganOptions(q){
+function renderPelangganOptions(q, kosongkan){
  const sel=$('#t_pel'); if(!sel)return;
  const prev=sel.value;
  const qq=(q||'').trim().toLowerCase();
  const list=(window._pelanggan||[]).filter(x=>!qq||(_lblPel(x).toLowerCase().includes(qq)));
- sel.innerHTML=list.map(x=>`<option value="${esc(x.kode)}">${_lblPel(x)}</option>`).join('');
- if(list.some(x=>x.kode===prev))sel.value=prev;
- else if(!sel.value&&list.length)sel.value=list[0].kode;
+ // Mulai KOSONG: opsi pertama selalu "-- Pilih pelanggan --" (value "").
+ // JANGAN auto-pilih item pertama — kasir wajib memilih sendiri.
+ sel.innerHTML='<option value="">-- Pilih pelanggan --</option>'+list.map(x=>`<option value="${esc(x.kode)}">${_lblPel(x)}</option>`).join('');
+ if(!kosongkan&&prev&&list.some(x=>x.kode===prev))sel.value=prev;
+ else sel.value='';
  const info=$('#t_infoJumlah'); if(info)info.textContent=list.length+' pelanggan tampil'+(qq?' (saringan: '+qq+')':'');
 }
 function filterPelanggan(q){renderPelangganOptions(q||'');pilihPelangganInfo();}
@@ -195,14 +197,16 @@ async function tambahPelangganBaru(){
  }catch(e){if(out)out.textContent='Gagal: '+e.message}
 }
 function _lblBrg(x){return esc(x.nama)+' — '+rp(x.hrg_jual)}
-function renderBarangOptions(q){
+function renderBarangOptions(q, kosongkan){
  const sel=$('#t_brg'); if(!sel)return;
  const prev=sel.value;
  const qq=(q||'').trim().toLowerCase();
  const list=(window._barang||[]).filter(x=>!qq||(_lblBrg(x).toLowerCase().includes(qq)||(x.kode||'').toLowerCase().includes(qq)));
- sel.innerHTML=list.map(x=>`<option value="${esc(x.kode)}">${_lblBrg(x)}</option>`).join('');
- if(list.some(x=>x.kode===prev))sel.value=prev;
- else if(!sel.value&&list.length)sel.value=list[0].kode;
+ // Mulai KOSONG: opsi pertama selalu "-- Pilih barang --" (value "").
+ // JANGAN auto-pilih item pertama — kasir wajib memilih sendiri.
+ sel.innerHTML='<option value="">-- Pilih barang --</option>'+list.map(x=>`<option value="${esc(x.kode)}">${_lblBrg(x)}</option>`).join('');
+ if(!kosongkan&&prev&&list.some(x=>x.kode===prev))sel.value=prev;
+ else sel.value='';
 }
 function filterBarang(q){renderBarangOptions(q||'');pilihBarang();pratinjauItem();}
 async function tambahBarangBaru(){
@@ -257,7 +261,7 @@ function resetTambahItem(){
  $('#t_hrg')&&($('#t_hrg').value=0);
  $('#t_jasa')&&($('#t_jasa').value=0);
  $('#t_lain')&&($('#t_lain').value=0);
- renderBarangOptions(''); // barang terpilih kembali ke pilihan pertama
+ renderBarangOptions('', true); // barang terpilih kembali KOSONG ("-- Pilih barang --"), bukan item pertama
  pilihBarang(); pratinjauItem(); renderCart();
  // Nama pesanan dikosongkan PALING TERAKHIR supaya tidak terisi ulang.
  const pesanan1=$('#t_pesanan'); if(pesanan1)pesanan1.value='';
@@ -272,7 +276,7 @@ function resetFormKasirTotal(){
  $('#t_jasa')&&($('#t_jasa').value=0);
  $('#t_lain')&&($('#t_lain').value=0);
  const cp=$('#t_cari_pel'); if(cp)cp.value='';
- renderPelangganOptions('');
+ renderPelangganOptions('', true);
  const pelSel=$('#t_pel'); if(pelSel)pelSel.value='';
  pilihPelangganInfo();
  const cb=$('#t_cari_brg'); if(cb)cb.value='';
@@ -281,7 +285,7 @@ function resetFormKasirTotal(){
  $('#t_pj')&&($('#t_pj').value='');
  $('#t_lb')&&($('#t_lb').value='');
  $('#t_hrg')&&($('#t_hrg').value=0);
- renderBarangOptions('');
+ renderBarangOptions('', true);
  pilihBarang(); pratinjauItem(); renderCart();
  // Nama pesanan dikosongkan PALING TERAKHIR supaya tidak terisi ulang.
  const pesanan2=$('#t_pesanan'); if(pesanan2)pesanan2.value='';
