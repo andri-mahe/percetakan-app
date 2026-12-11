@@ -87,14 +87,56 @@ async function load(){
 }
 async function dash(){
  const d=await apiGet('/api/dashboard');
+ window._dashTerakhir=d.terakhir||[];
  $('#page').innerHTML='<div class="kpi">'
  +`<div class="box">Transaksi hari ini<b>${d.trans_hari_ini}</b></div>`
  +`<div class="box">Omzet hari ini<b>${rp(d.omzet_hari_ini)}</b></div>`
  +`<div class="box">Total barang<b>${d.total_barang}</b></div>`
  +`<div class="box">Total pelanggan<b>${d.total_pelanggan}</b></div></div>`
- +'<div class="card"><h3>Transaksi terakhir</h3><table><tr><th>No Trans</th><th>Tanggal</th><th>Pelanggan</th><th>Total</th><th>Status</th></tr>'
- +d.terakhir.map(t=>`<tr><td>${esc(t.notrans)}</td><td>${esc(t.tgltrans)}</td><td>${esc(t.nama_pelanggan||t.kodepelanggan||'-')}</td><td>${rp(t.total)}</td><td>${esc(t.status)}</td></tr>`).join('')
+ +'<div class="card"><h3>Transaksi terakhir</h3><table><tr><th>No Trans</th><th>Tanggal</th><th>Pelanggan</th><th>Total</th><th>Status</th><th>Aksi</th></tr>'
+ +d.terakhir.map((t,i)=>`<tr><td>${esc(t.notrans)}</td><td>${esc(t.tgltrans)}</td><td>${esc(t.nama_pelanggan||t.kodepelanggan||'-')}</td><td>${rp(t.total)}</td><td>${esc(t.status)}</td><td><button type="button" class="btn2" onclick="bukaTransaksiIdx(${i})">Ubah status</button></td></tr>`).join('')
  +'</table></div>';
+}
+let _trxDetail=null;
+function bukaTransaksiIdx(i){
+ const t=(window._dashTerakhir||[])[i];
+ if(!t)return;
+ bukaTransaksi(t.notrans).catch(showErr);
+}
+async function bukaTransaksi(notrans){
+ const d=await apiGet('/api/transaksi?id='+encodeURIComponent(notrans));
+ _trxDetail=d;
+ const st=String(d.status||'').toUpperCase();
+ const rows=(d.detil||[]).map(x=>`<tr><td>${esc(x.namapesanan||x.kodebarang||'-')}</td><td>${esc(x.kodebarang||'-')}</td><td>${esc(x.jmljual)}</td><td>${esc(x.satuanjual||'')}</td><td>${rp(x.hrg_terjual)}</td><td>${rp(x.subtotal)}</td></tr>`).join('');
+ $('#page').innerHTML='<div class="card"><h3>Detail Transaksi</h3>'
+ +'<p><b>No Trans:</b> '+esc(d.notrans)+' · <b>Tanggal:</b> '+esc(d.tgltrans||'-')+' · <b>Jenis:</b> '+esc(d.jns||'-')+'<br>'
+ +'<b>Pelanggan:</b> '+esc(d.nama_pelanggan||d.kodepelanggan||'-')+(d.catatan?'<br><b>Catatan:</b> '+esc(d.catatan):'')+'</p>'
+ +'<table><tr><th>Pesanan</th><th>Kode Barang</th><th>Qty</th><th>Satuan</th><th>Harga</th><th>Subtotal</th></tr>'+rows+'</table>'
+ +'<p class="mut">Jasa desain: <b>'+rp(d.jasadesain)+'</b> · Biaya lain: <b>'+rp(d.biayalain)+'</b> · Diskon: <b>'+rp(d.diskon)+'</b> · <b>Total: '+rp(d.total)+'</b></p>'
+ +'<h4 class="sec">Status pembayaran / pengambilan</h4>'
+ +'<div class="g12"><div class="field c4"><label>Status</label><select id="d_status">'
+ +'<option value="BELUM"'+(st==='BELUM'?' selected':'')+'>BELUM — belum dibayar / belum diambil</option>'
+ +'<option value="SELESAI"'+(st==='SELESAI'?' selected':'')+'>SELESAI — sudah dibayar / sudah diambil</option>'
+ +'</select></div></div>'
+ +'<p class="hint" id="d_hasil"></p>'
+ +'<div class="actions"><button type="button" class="btn" onclick="simpanStatusTransaksi()">Simpan status</button>'
+ +' <a class="btn2" href="/api/cetak?id='+encodeURIComponent(d.notrans)+'" target="_blank" style="text-decoration:none">Cetak faktur</a>'
+ +' <button type="button" class="btn2" onclick="dash()">Kembali ke Dashboard</button></div>'
+ +'</div>';
+}
+async function simpanStatusTransaksi(){
+ const d=_trxDetail;
+ const st=($('#d_status')?.value||'').toUpperCase();
+ if(!d||!d.notrans){showErr(new Error('Transaksi belum dibuka'));return}
+ if(st!=='BELUM'&&st!=='SELESAI'){showErr(new Error('Status harus BELUM atau SELESAI'));return}
+ try{
+  const r=await api('POST','/api/transaksi/status',{notrans:d.notrans,status:st});
+  invalidateCache();
+  cur='dash';
+  await bukaTransaksi(d.notrans);
+  const out=$('#d_hasil');
+  if(out)out.textContent='Status tersimpan: '+r.status;
+ }catch(e){showErr(e)}
 }
 let cart=[];
 async function kasir(){
@@ -558,6 +600,7 @@ async function laporan(){
  +'<div class="card print-area"><h3>Ringkasan (produk + jasa)</h3>'
  +'<p class="mut">Total pendapatan barang: <b>'+rp(ring.pendapatan_barang||0)+'</b> · Jasa desain: <b>'+rp(ring.jasa_desain||0)+'</b> · Jenis barang terjual: <b>'+(ring.jumlah_barang_terjual||perB.length)+'</b></p>'
  +'<p class="mut">Jumlah baris terbulan terpilih: <b>'+rp(sumBul)+'</b> · Jumlah baris harian terpilih: <b>'+rp(sumHar)+'</b> (keduanya harus sama dengan total gabungan).</p>'
+ +'<p class="mut"><b>Rekap bayar:</b> Sudah bayar (SELESAI): <b>'+(ring.bayar_selesai_jml||0)+' transaksi · '+rp(ring.bayar_selesai_nominal||0)+'</b> · Belum bayar (BELUM): <b>'+(ring.bayar_belum_jml||0)+' transaksi · '+rp(ring.bayar_belum_nominal||0)+'</b>. Status diubah dari tombol <b>Ubah status</b> di Dashboard.</p>'
  +'</div>'
  // --- Bulanan gabungan ---
  +'<div class="card print-area"><h3>Keuangan Bulanan — Gabungan (semua produk + jasa)</h3>'
@@ -658,6 +701,12 @@ async function exportLaporanExcel(){
  // 7) Produk per kelompok harian
  section('Produk per Kelompok — Harian',['Tanggal','Kelompok','Produk','Kode Barang','Qty','Subtotal'],['txt','txt','txt','txt','num','rp'],
   (d.per_kel_harian||[]).flatMap(x=>(x.produk||[]).map(p=>[x.tgl,x.kodekelompok+' '+x.namakelompok,p.namabarang,p.kodebarang,p.qty,p.subtotal])));
+ // 8) Rekap bayar per bulan (dari kolom status)
+ section('Rekap Bayar per Bulan',['Bulan','Transaksi Selesai','Nominal Selesai','Transaksi Belum','Nominal Belum'],['txt','num','rp','num','rp'],
+  (d.per_bulan||[]).map(x=>{
+   const b=(d.bayar_per_bulan||[]).find(y=>y.bulan===x.bulan)||{selesai_jml:0,selesai_nominal:0,belum_jml:0,belum_nominal:0};
+   return [x.bulan,b.selesai_jml||0,b.selesai_nominal||0,b.belum_jml||0,b.belum_nominal||0];
+  }));
  const allWidths=[110,190,300,170,150,120,160,110,150,90,110,80];
  const xml='<?xml version="1.0" encoding="UTF-8"?>'
   +'<?mso-application progid="Excel.Sheet"?>'

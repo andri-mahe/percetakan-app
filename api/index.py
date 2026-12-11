@@ -282,6 +282,9 @@ def handle(method, path, query_string="", body=None):
         if parsed_path == "/api/laporan" and method == "GET":
             return _json(laporan(db, qs))
 
+        if parsed_path == "/api/transaksi/status" and method == "POST":
+            return post_transaksi_status(db, body or {})
+
         if parsed_path == "/api/transaksi" and method == "POST":
             return post_transaksi(db, body or {})
 
@@ -676,6 +679,43 @@ def laporan(db, qs=None):
         "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
         f"WHERE t.{W}{kel_cond}",
         tuple(params + kel_params))["s"] or 0)
+    # Rekap bayar berdasarkan kolom status (SELESAI=sudah bayar/diambil,
+    # selain itu termasuk BELUM). Hanya dihitung bila filter kelompok
+    # kosong supaya tidak dobel: transaksi multi-kelompok ikut ke tiap
+    # kelompoknya di tabel per-kelompok, tapi di sini satu transaksi =
+    # satu hitungan terhadap grand total laporan yang sama.
+    _bayar = {"selesai_jml": 0, "selesai_nominal": 0.0, "belum_jml": 0, "belum_nominal": 0.0}
+    _bayar_per_bulan = []
+    if not kel_q:
+        for r in db.fetchall(
+                f"SELECT COUNT(*) jml, COALESCE(SUM(total),0) nom "
+                f"FROM transaksi WHERE {W} AND status=? GROUP BY status", (params + ["SELESAI"])):
+            _bayar["selesai_jml"] = int(r["jml"] or 0)
+            _bayar["selesai_nominal"] = float(r["nom"] or 0)
+        rb = db.fetchone(
+            f"SELECT COUNT(*) jml, COALESCE(SUM(total),0) nom FROM transaksi "
+            f"WHERE {W} AND (status IS NULL OR status<>?)",
+            tuple(params + ["SELESAI"])) or {}
+        _bayar["belum_jml"] = int(rb.get("jml") or 0)
+        _bayar["belum_nominal"] = float(rb.get("nom") or 0)
+        _bb = {}
+        for r in db.fetchall(
+                f"SELECT substr(tgltrans,1,7) bulan, "
+                f"SUM(CASE WHEN status=? THEN 1 ELSE 0 END) selesai_jml, "
+                f"SUM(CASE WHEN status=? THEN total ELSE 0 END) selesai_nominal, "
+                f"SUM(CASE WHEN status IS NULL OR status<>? THEN 1 ELSE 0 END) belum_jml, "
+                f"SUM(CASE WHEN status IS NULL OR status<>? THEN total ELSE 0 END) belum_nominal "
+                f"FROM transaksi WHERE {W} GROUP BY substr(tgltrans,1,7)",
+                tuple(["SELESAI"] * 4 + list(params))):
+            _bulan = r["bulan"] or ""
+            _bb[_bulan] = {
+                "bulan": _bulan,
+                "selesai_jml": int(r["selesai_jml"] or 0),
+                "selesai_nominal": float(r["selesai_nominal"] or 0),
+                "belum_jml": int(r["belum_jml"] or 0),
+                "belum_nominal": float(r["belum_nominal"] or 0),
+            }
+        _bayar_per_bulan = [_bb[b] for b in sorted(_bb, reverse=(D == "DESC"))]
     total_barang_all = float(db.fetchone(
         "SELECT COALESCE(SUM(d.subtotal),0) s FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
         "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
@@ -687,9 +727,14 @@ def laporan(db, qs=None):
         "jumlah_barang_terjual": len(per_barang),
         "dari": dari, "sampai": sampai, "kelompok": kel_q,
         "sort": sort_q, "gabungan": gabungan,
+        "bayar_selesai_jml": _bayar["selesai_jml"],
+        "bayar_selesai_nominal": _bayar["selesai_nominal"],
+        "bayar_belum_jml": _bayar["belum_jml"],
+        "bayar_belum_nominal": _bayar["belum_nominal"],
     }
     return {"per_hari": per, "per_bulan": per_bulan, "terlaris": ter,
-            "per_barang": per_barang, "ringkasan": ringkasan,
+            "per_barang": per_barang, "ringkasan": ringkasan, "bayar": _bayar,
+            "bayar_per_bulan": _bayar_per_bulan,
             "per_kel_harian": per_kel_harian, "per_kel_bulanan": per_kel_bulanan,
             "kelompok": daftar_kelompok}
 
@@ -713,6 +758,28 @@ def cetak(db, notrans):
 <p>Subtotal barang: Rp {subtotal_barang:,.0f}<br>Jasa desain: {float(t.get('jasadesain') or 0):,.0f} &nbsp; Biaya lain: {float(t.get('biayalain') or 0):,.0f} &nbsp; Diskon: {float(t.get('diskon') or 0):,.0f}</p><h3>Total: Rp {float(t.get('total') or 0):,.0f}</h3>
 <button onclick="window.print()">Cetak</button></body></html>"""
     return 200, "text/html; charset=utf-8", html.encode()
+
+
+def post_transaksi_status(db, body):
+    """Ubah status pembayaran/pengambilan satu transaksi: BELUM | SELESAI.
+
+    Dipakai halaman detail transaksi dari tombol Ubah status di dashboard.
+    Nilai dinormalisasi strip+upper lalu divalidasi whitelist, jadi string
+    berisi SQL tidak pernah sampai ke UPDATE (semua tetap terparameterisasi).
+    """
+    notrans = str(body.get("notrans") or "").strip()
+    status = str(body.get("status") or "").strip().upper()
+    if not notrans:
+        return _json({"error": "notrans kosong"}, 400)
+    if status not in ("BELUM", "SELESAI"):
+        return _json({"error": "status harus BELUM atau SELESAI"}, 400)
+    row = db.fetchone("SELECT status FROM transaksi WHERE notrans=?", (notrans,))
+    if not row:
+        return _json({"error": "transaksi tidak ditemukan"}, 404)
+    db.execute("UPDATE transaksi SET status=? WHERE notrans=?", (status, notrans))
+    db.execute(*log_stmt(f"Ubah status {notrans}: {row.get('status')} -> {status}"))
+    db.commit()
+    return _json({"ok": True, "notrans": notrans, "status": status})
 
 
 def post_transaksi(db, body):
