@@ -39,6 +39,7 @@ label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
 .addbox .mini{display:flex;gap:8px;flex-wrap:wrap;align-items:stretch}
 .addbox .mini input{flex:1 1 170px;min-width:0;width:auto}
 .addbox .mini select{flex:0 0 110px;width:auto}
+.addbox .mini select.np_jenis{flex:1 1 260px;min-width:200px}
 .addbox .mini button{flex:0 0 auto}
 .btnlink{background:none;border:0;color:#0f766e;font-weight:700;cursor:pointer;padding:6px 2px;font-size:13px;text-decoration:underline}
 .grphead td{background:#0f3d5c;color:#fff;font-weight:700}
@@ -113,6 +114,7 @@ async function kasir(){
  +'</div>'
  +'<button type="button" class="btnlink" onclick="toggleBox(\'boxPel\')">+ Tambah pelanggan baru</button>'
  +'<div id="boxPel" class="addbox hidden"><label>Pelanggan baru</label><div class="mini">'
+ +'<select id="np_jenis" class="np_jenis" aria-label="Jenis kode pelanggan"><option value="CUST">cust — pelanggan lama</option><option value="C">c — pelanggan baru</option><option value="C.AGENT">c.agent — pelanggan broker/diskon</option><option value="CL">cl — pelanggan baru ditawari/dichat langsung admin</option><option value="CS">cs — pelanggan lama bumdes/anton</option></select>'
  +'<input id="np_nama" placeholder="Nama pelanggan baru *"><input id="np_telp" placeholder="Telepon (opsional)">'
  +'<button type="button" class="btn-teal" onclick="tambahPelangganBaru()">Simpan pelanggan</button>'
  +'<button type="button" class="btn2-teal" onclick="toggleBox(\'boxPel\',true)">Batal</button></div>'
@@ -175,10 +177,11 @@ function pilihPelangganInfo(){
 }
 async function tambahPelangganBaru(){
  const nama=($('#np_nama')?.value||'').trim(); const telp=($('#np_telp')?.value||'').trim();
+ const jeniskode=($('#np_jenis')?.value||'CUST').trim().toUpperCase();
  const out=$('#np_hasil');
  if(!nama){if(out)out.textContent='Nama pelanggan wajib diisi.';return}
  try{
-  const r=await api('POST','/api/pelanggan',{nama,telp1:telp});
+  const r=await api('POST','/api/pelanggan',{nama,telp1:telp,jeniskode});
   invalidateCache();
   const p2=await apiGet('/api/pelanggan');
   window._pelanggan=p2||[];

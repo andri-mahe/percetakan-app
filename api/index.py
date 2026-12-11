@@ -774,17 +774,68 @@ def post_barang(db, body):
     return _json({"ok": True, "kode": kode, "hrg_jual": float(vals[6])}, 201)
 
 
-def _generate_kode_pelanggan(db):
-    """Kode otomatis CUST### dari nomor terbesar yang sudah ada (sama seperti barang)."""
-    row = db.fetchone(
-        "SELECT MAX(CAST(SUBSTR(kode,5) AS INTEGER)) n FROM md_pelanggan WHERE kode LIKE ?", ("CUST%",)) or {}
-    try:
-        n = int(row.get("n") or 0)
-    except Exception:
-        n = 0
+# Jenis kode pelanggan yang bisa dipilih admin di Kasir.
+# Keterangan resmi admin:
+#   CUST    = pelanggan lama (katalog awal web CUST001..CUST316)
+#   C       = pelanggan baru (C### mulai dari 1, terpisah dari kode lama C2611xxx)
+#   C.AGENT = pelanggan broker/diskon (C.AGENT001..)
+#   CL      = pelanggan baru yang ditawari/dichat langsung oleh admin (CL001..)
+#   CS      = pelanggan lama BUMDes/Anton (CS001..)
+_JENIS_KODE_PELANGGAN = {
+    "CUST": ("CUST", 4),        # (prefix, start_index substr 1-based)
+    "C": ("C", 1),
+    "C.AGENT": ("C.AGENT", 7),
+    "CL": ("CL", 2),
+    "CS": ("CS", 2),
+}
+
+
+def _kode_pelanggan_num(k, prefix):
+    """Angka urut dari kode pelanggan untuk prefix tertentu, atau None.
+
+    C baru khusus 1-3 digit (C001, C042, C999) supaya TIDAK ikut deret lama
+    Firebird C2611001/C26112026 (7 digit). Deret lama tetap dipertahankan,
+    tidak pernah disentuh generator ini.
+    """
+    k = str(k or "").upper()
+    if prefix == "C":
+        m = re.fullmatch(r"C([0-9]{1,3})", k)
+        return int(m.group(1)) if m else None
+    if prefix == "C.AGENT":
+        m = re.fullmatch(r"C\.AGENT([0-9]+)", k)
+        return int(m.group(1)) if m else None
+    if not k.startswith(prefix):
+        return None
+    suf = k[len(prefix):]
+    return int(suf) if suf.isdigit() else None
+
+
+def _generate_kode_pelanggan(db, jenis="CUST"):
+    """Generate kode otomatis berikutnya untuk satu jenis/prefix.
+
+    Nomor dihitung dari kode numerik murni dengan prefix YG SAMA persis,
+    supaya tidak tabrakan dengan kode lama C2611xxx / kode manual admin:
+      - CUST###   -> dari MAX angka CUST yang ada (saat ini 316 -> CUST317)
+      - C###      -> khusus C001, C042, C999 (1-3 digit); TIDAK memakai
+                     deret lama C2611001 (7 digit)
+      - C.AGENT###-> dari kode C.AGENT<angka>
+      - CL###/CS###-> dari kode CL<angka> / CS<angka>
+    """
+    prefix, _start = _JENIS_KODE_PELANGGAN.get((jenis or "CUST").strip().upper(), ("CUST", 4))
+    # Ambil semua kode dengan prefix ini, lalu hitung angka terbesar di Python
+    # (aman di SQLite & Postgres, tidak tergantung CAST/substr dialect).
+    rows = db.fetchall("SELECT kode FROM md_pelanggan WHERE kode LIKE ?", (prefix + "%",))
+    best = 0
+    for r in rows or []:
+        n = _kode_pelanggan_num((r or {}).get("kode"), prefix)
+        if n is not None and n > best:
+            best = n
+    n = best
     while True:
         n += 1
-        kode = f"CUST{n:03d}"
+        kode = f"{prefix}{n:03d}"
+        if prefix == "C" and n > 999:
+            kode = f"C{n}"  # C1000 dst. bila C001..C999 habis; tetap >=4 char, tidak bentrok C2611xxx (7 digit)
         if not db.fetchone("SELECT kode FROM md_pelanggan WHERE kode=?", (kode,)):
             return kode
 
@@ -794,7 +845,15 @@ def post_pelanggan(db, body):
     if not nama:
         return _json({"error": "nama pelanggan wajib diisi"}, 400)
     # Kode otomatis bila dikosongkan (mis. tambah pelanggan baru dari Kasir).
-    kode = str(body.get("kode") or "").strip().upper() or _generate_kode_pelanggan(db)
+    # Admin bisa pilih jenisnya lewat field "jeniskode":
+    #   CUST / C / C.AGENT / CL / CS  (lihat _JENIS_KODE_PELANGGAN)
+    # Bila kode diisi manual, jeniskode diabaikan (kode manual menang).
+    kode_manual = str(body.get("kode") or "").strip().upper()
+    if kode_manual:
+        kode = kode_manual
+    else:
+        jenis = str(body.get("jeniskode") or body.get("jenis_kode") or "CUST").strip().upper()
+        kode = _generate_kode_pelanggan(db, jenis)
     existing = db.fetchone("SELECT * FROM md_pelanggan WHERE kode=?", (kode,)) or {}
     cols = ["kode", "nama", "alamat", "kota", "provinsi", "telp1", "telp2", "email", "min_beli", "aktif"]
 
