@@ -104,11 +104,15 @@ create table if not exists transaksi (
   kembalian double precision not null default 0,
   status text not null default 'SELESAI',
   tglorder text not null default '',
-  tglestimasi text not null default ''
+  tglestimasi text not null default '',
+  sumber text not null default ''
 );
 -- DB yang sudah terbuat sebelum kolom ini ada (CREATE IF NOT EXISTS tidak
 -- menambah kolom ke tabel lama) — pastikan uangmuka selalu ada.
 alter table transaksi add column if not exists uangmuka double precision not null default 0;
+-- sumber: 'KASIR' utk transaksi dari aplikasi (stok dikoreksi saat dihapus),
+-- '' utk data lama/impor (stok berupa snapshot, tidak dikoreksi).
+alter table transaksi add column if not exists sumber text not null default '';
 
 create table if not exists transaksi_detil (
   id bigint generated always as identity primary key,

@@ -52,7 +52,8 @@ CREATE TABLE IF NOT EXISTS transaksi(
   catatan TEXT DEFAULT '', jasadesain REAL DEFAULT 0, biayalain REAL DEFAULT 0,
   diskon REAL DEFAULT 0, total REAL DEFAULT 0, bayar REAL DEFAULT 0,
   uangmuka REAL DEFAULT 0,
-  kembalian REAL DEFAULT 0, status TEXT DEFAULT 'SELESAI', tglorder TEXT DEFAULT '', tglestimasi TEXT DEFAULT '');
+  kembalian REAL DEFAULT 0, status TEXT DEFAULT 'SELESAI', tglorder TEXT DEFAULT '', tglestimasi TEXT DEFAULT '',
+  sumber TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS transaksi_detil(
   id INTEGER PRIMARY KEY AUTOINCREMENT, notrans TEXT, kodebarang TEXT,
   namapesanan TEXT DEFAULT '', satuanjual TEXT, jmljual REAL DEFAULT 0,
@@ -93,6 +94,9 @@ class DB:
             if _cols and "uangmuka" not in _cols:
                 self.conn.execute(
                     "ALTER TABLE transaksi ADD COLUMN uangmuka REAL DEFAULT 0")
+            if _cols and "sumber" not in _cols:
+                self.conn.execute(
+                    "ALTER TABLE transaksi ADD COLUMN sumber TEXT DEFAULT ''")
             self.conn.commit()
             self._seed_sqlite()
 
@@ -293,6 +297,9 @@ def handle(method, path, query_string="", body=None):
 
         if parsed_path == "/api/transaksi/status" and method == "POST":
             return post_transaksi_status(db, body or {})
+
+        if parsed_path == "/api/transaksi" and method == "DELETE":
+            return delete_transaksi(db, qs, body or {})
 
         if parsed_path == "/api/transaksi" and method == "POST":
             return post_transaksi(db, body or {})
@@ -937,14 +944,14 @@ def post_transaksi(db, body):
     if _status not in ("BELUM", "SELESAI"):
         return _json({"error": "status harus BELUM atau SELESAI"}, 400)
 
-    stmts = [(
-        "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,uangmuka,kembalian,status,tglorder,tglestimasi) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    stmts: list[tuple[str, tuple]] = [(
+        "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,uangmuka,kembalian,status,tglorder,tglestimasi,sumber) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (notrans, body.get("tgltrans") or today, body.get("jns", "JUAL"),
          body.get("kodepelanggan", ""), body.get("kodekaryawan", "K001"),
          body.get("kodesales", ""), body.get("catatan", ""), jasa, lain, disk, total,
          _by, _um, _kembali, _status,
-         body.get("tglorder", ""), body.get("tglestimasi", "")),
+         body.get("tglorder", ""), body.get("tglestimasi", ""), "KASIR"),
     )]
     for x in detil:
         stmts.append((
@@ -962,6 +969,49 @@ def post_transaksi(db, body):
     stmts.append(log_stmt(f"Transaksi {notrans} total {total}"))
     db.executescript_tx(stmts)
     return _json({"ok": True, "notrans": notrans, "total": total}, 201)
+
+
+def delete_transaksi(db, qs, body):
+    """Hapus transaksi + rinciannya. DELETE /api/transaksi?id=<notrans>.
+
+    Pengaman:
+    - body.konfirmasi harus sama persis dengan notrans (cegah hapus tak sengaja
+      / request "nyasar" dari skrip).
+    - Stok hanya dikoreksi untuk transaksi bersumber KASIR; transaksi lama/impor
+      (sumber kosong) dibiarkan karena stok barang hasil impor berupa snapshot,
+      bukan hasil increment aplikasi.
+    """
+    notrans = (jmul(qs, "id", "") or "").strip()
+    if not notrans:
+        return _json({"error": "id (notrans) kosong"}, 400)
+    konf = str((body or {}).get("konfirmasi") or "").strip()
+    if konf != notrans:
+        return _json({"error": "konfirmasi tidak cocok dengan notrans"}, 400)
+    row = db.fetchone("SELECT notrans,sumber FROM transaksi WHERE notrans=?", (notrans,))
+    if not row:
+        return _json({"error": "transaksi tidak ditemukan"}, 404)
+    detil = db.fetchall(
+        "SELECT kodebarang,jmljual FROM transaksi_detil WHERE notrans=?", (notrans,))
+    _sumber = str(row.get("sumber") or "").strip().upper()
+    stmts: list[tuple[str, tuple]] = [("DELETE FROM transaksi_detil WHERE notrans=?", (notrans,))]
+    if _sumber == "KASIR":
+        for d in detil:
+            q = float(d.get("jmljual") or 0)
+            if q != 0:
+                # Koreksi balik stok keluar persis sebesar yang ditambahkan saat
+                # simpan (termasuk qty negatif); jangan sampai negatif.
+                stmts.append((
+                    "UPDATE md_barang SET stok_keluar="
+                    "CASE WHEN COALESCE(stok_keluar,0)-? < 0 THEN 0 "
+                    "ELSE COALESCE(stok_keluar,0)-? END WHERE kode=?",
+                    (q, q, d.get("kodebarang", "")),
+                ))
+    stmts.append(("DELETE FROM transaksi WHERE notrans=?", (notrans,)))
+    stmts.append(log_stmt(
+        f"Hapus transaksi {notrans} ({len(detil)} rincian, stok dikoreksi: {'ya' if _sumber == 'KASIR' else 'tidak'})"))
+    db.executescript_tx(stmts)
+    return _json({"ok": True, "notrans": notrans, "detil_dihapus": len(detil),
+                  "stok_dikoreksi": _sumber == "KASIR"})
 
 
 def _upsert_row(db, tbl, cols, vals, pk="kode"):
@@ -1248,6 +1298,9 @@ class percetakan_api(BaseHTTPRequestHandler):
 
     def do_POST(self):
         self._dispatch("POST")
+
+    def do_DELETE(self):
+        self._dispatch("DELETE")
 
 
 # Ekspor yang dideteksi Vercel Python runtime (WAJIB salah satu):

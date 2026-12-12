@@ -19,6 +19,7 @@ th{background:#f1f5f9} input,select,textarea{padding:8px;border:1px solid #cbd5e
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .btn{background:#0f766e;color:#fff;border:0;padding:9px 16px;border-radius:8px;cursor:pointer;font-weight:700}
 .btn2{background:#e2e8f0;border:0;padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:700}
+.btn.danger{background:#b91c1c;color:#fff}
 .btn-teal{background:#0f766e;color:#fff;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:700;white-space:nowrap}
 .btn2-teal{background:#e2e8f0;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:700;white-space:nowrap}
 .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
@@ -127,6 +128,7 @@ async function bukaTransaksi(notrans){
  +'<p class="hint" id="d_hasil"></p>'
  +'<div class="actions"><button type="button" class="btn" onclick="simpanStatusTransaksi()">Simpan status</button>'
  +' <a class="btn2" href="/api/cetak?id='+encodeURIComponent(d.notrans)+'" target="_blank" style="text-decoration:none">Cetak faktur</a>'
+ +' <button type="button" class="btn danger" onclick="hapusTransaksi()">Hapus transaksi</button>'
  +' <button type="button" class="btn2" onclick="dash()">Kembali ke Dashboard</button></div>'
  +'</div>';
 }
@@ -143,6 +145,25 @@ async function simpanStatusTransaksi(){
   const out=$('#d_hasil');
   if(out)out.textContent='Status tersimpan: '+r.status;
  }catch(e){showErr(e)}
+}
+let _hapusProses=false;
+async function hapusTransaksi(){
+ const d=_trxDetail;
+ if(!d||!d.notrans){showErr(new Error('Transaksi belum dibuka'));return}
+ if(_hapusProses){return}
+ const pesan='Hapus transaksi '+d.notrans+'?\n\nRincian transaksi akan dihapus permanen dan tidak bisa dikembalikan.';
+ if(!confirm(pesan))return;
+ _hapusProses=true;
+ try{
+  const r=await api('DELETE','/api/transaksi?id='+encodeURIComponent(d.notrans),{konfirmasi:d.notrans});
+  invalidateCache();
+  _trxDetail=null;
+  cur='dash';
+  await dash();
+  const m=$('#msg');
+  if(m)m.innerHTML='<div class="card">✅ Transaksi <b>'+esc(r.notrans)+'</b> dihapus ('+(r.detil_dihapus||0)+' rincian'+(r.stok_dikoreksi?' · stok dikoreksi':'' )+').</div>';
+ }catch(e){showErr(e)}
+ finally{_hapusProses=false}
 }
 let cart=[];
 async function kasir(){
