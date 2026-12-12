@@ -1004,11 +1004,14 @@ def delete_transaksi(db, qs, body):
             if q != 0:
                 # Koreksi balik stok keluar persis sebesar yang ditambahkan saat
                 # simpan (termasuk qty negatif); jangan sampai negatif.
+                # EXISTS: kalau request lain sudah lebih dulu menghapus header,
+                # koreksi ini tidak dijalankan lagi (cegah koreksi dobel).
                 stmts.append((
                     "UPDATE md_barang SET stok_keluar="
                     "CASE WHEN COALESCE(stok_keluar,0)-? < 0 THEN 0 "
-                    "ELSE COALESCE(stok_keluar,0)-? END WHERE kode=?",
-                    (q, q, d.get("kodebarang", "")),
+                    "ELSE COALESCE(stok_keluar,0)-? END "
+                    "WHERE kode=? AND EXISTS(SELECT 1 FROM transaksi WHERE notrans=?)",
+                    (q, q, d.get("kodebarang", ""), notrans),
                 ))
     stmts.append(("DELETE FROM transaksi WHERE notrans=?", (notrans,)))
     stmts.append(log_stmt(
