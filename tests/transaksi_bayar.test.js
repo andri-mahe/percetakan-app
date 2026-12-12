@@ -103,6 +103,29 @@ globalThis.fetch = async function (u, opts) {
   check('negatif: tidak ada POST', __fetchCalls.filter(c => c.u === '/api/transaksi/bayar').length === 0, __fetchCalls.map(c => c.u));
   check('negatif: pesan error tampil', reg('#msg').innerHTML.toLowerCase().includes('negatif') || reg('#msg').innerHTML.includes('tidak valid'), reg('#msg').innerHTML);
 
+  // baris legacy: uangmuka 0 tapi bayar sudah terisi -> prefill apa adanya
+  __trx = Object.assign({}, __trx, { uangmuka: 0, bayar: 5000, kembalian: 0, total: 34250 });
+  invalidateCache();
+  await bukaTransaksi(__trx.notrans);
+  check('legacy: prefill 0 / 5.000', reg('#d_umuka').value === '0' && reg('#d_bayar').value === '5000', [reg('#d_umuka').value, reg('#d_bayar').value]);
+  check('legacy: Kekurangan 29.250', reg('#d_sisa').innerHTML.includes('29.250'), reg('#d_sisa').innerHTML);
+
+  // lunas: UM + Bayar pas total
+  reg('#d_umuka').value = '0';
+  reg('#d_bayar').value = '34250';
+  renderSisaPembayaran();
+  check('lunas: tampil Lunas', /Lunas/.test(reg('#d_sisa').innerHTML), reg('#d_sisa').innerHTML);
+
+  // pengaman klik ganda: saat _bayarProses true tidak ada POST tambahan
+  reg('#d_umuka').value = '0';
+  reg('#d_bayar').value = '34250';
+  __fetchCalls = [];
+  const p1 = simpanPembayaran();
+  const p2 = simpanPembayaran();
+  await Promise.all([p1, p2]);
+  const nBayar = __fetchCalls.filter(c => c.u === '/api/transaksi/bayar').length;
+  check('klik ganda: hanya 1 POST', nBayar === 1, nBayar);
+
   if (__fails.length) { console.log('\\nHASIL: ' + __fails.length + ' GAGAL'); process.exit(1); }
   console.log('\\nHASIL: SEMUA LULUS');
 })();
