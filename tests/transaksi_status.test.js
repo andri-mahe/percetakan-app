@@ -93,7 +93,7 @@ globalThis.fetch = async function (u, opts) {
   check('detail: dropdown status ada', h.includes('id="d_status"'), h.slice(0, 200));
   check('detail: opsi BELUM/SELESAI lengkap', h.includes('value="BELUM"') && h.includes('value="SELESAI"'), h.slice(0, 400));
   check('detail: tombol Simpan status ada', h.includes('simpanStatusTransaksi()'), h.slice(0, 200));
-  check('detail: link cetak faktur ada', h.includes('/api/cetak?id='), h.slice(0, 200));
+  check('detail: tombol cetak faktur (buka preview) ada', h.includes('pratinjauNotaDetail()') && h.includes('Cetak faktur'), h.slice(0, 200));
 
   reg('#d_status').value = 'SELESAI';
   __fetchCalls = [];

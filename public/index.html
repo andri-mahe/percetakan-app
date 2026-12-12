@@ -136,13 +136,19 @@ async function bukaTransaksi(notrans){
  +'</select></div></div>'
  +'<p class="hint" id="d_hasil"></p>'
  +'<div class="actions"><button type="button" class="btn" onclick="simpanStatusTransaksi()">Simpan status</button>'
- +' <a class="btn2" href="/api/cetak?id='+encodeURIComponent(d.notrans)+'" target="_blank" style="text-decoration:none">Cetak faktur</a>'
+ +' <button type="button" class="btn2" onclick="pratinjauNotaDetail()">Cetak faktur</button>'
  +' <button type="button" class="btn2" onclick="dash()">Kembali ke Dashboard</button></div>'
+ +'<div id="boxNota" class="modal-backdrop hidden"><div class="modal-box"><h4>Pratinjau Nota — <span id="notaJudul"></span></h4><div id="areaCetak"><iframe id="notaFrame" title="Pratinjau nota"></iframe></div><div class="modal-actions"><button type="button" class="btn" onclick="cetakDariPreview()">Print</button><button type="button" class="btn2" onclick="tutupPratinjauNota()">Tutup</button><a id="notaLinkTab" href="#" target="_blank" rel="noopener">Buka di tab baru</a></div></div></div>'
  +'</div>';
  const _um=$('#d_umuka'), _by=$('#d_bayar');
  if(_um){_um.value=String(Number(d.uangmuka||0)); _um.oninput=renderSisaPembayaran}
  if(_by){_by.value=String(Number(d.bayar||0)); _by.oninput=renderSisaPembayaran}
  renderSisaPembayaran();
+}
+function pratinjauNotaDetail(){
+ const d=_trxDetail;
+ if(!d||!d.notrans){showErr(new Error('Transaksi belum dibuka'));return}
+ bukaPratinjauNota(d.notrans);
 }
 function renderSisaPembayaran(){
  const d=_trxDetail; if(!d)return;
