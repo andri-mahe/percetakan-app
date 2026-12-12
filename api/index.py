@@ -290,7 +290,11 @@ def handle(method, path, query_string="", body=None):
             return _json(db.fetchall("SELECT * FROM md_pemasok LIMIT 500"))
 
         if parsed_path == "/api/transaksi" and method == "GET":
-            return _json(get_transaksi(db, qs))
+            _res = get_transaksi(db, qs)
+            # Detail transaksi yang tidak ada harus 404 (dulu 200 + body error).
+            if isinstance(_res, dict) and _res.get("error") == "not found":
+                return _json({"error": "transaksi tidak ditemukan"}, 404)
+            return _json(_res)
 
         if parsed_path == "/api/laporan" and method == "GET":
             return _json(laporan(db, qs))
