@@ -154,6 +154,7 @@ async function kasir(){
  // --- Header transaksi ---
  +'<h4 class="sec">Tanggal &amp; biaya tambahan</h4><div class="g12">'
  +`<div class="field c3"><label>Tanggal</label><input id="t_tgl" type="date" value="${today}"></div>`
+ +'<div class="field c3"><label>Status</label><select id="t_status"><option value="SELESAI" selected>SELESAI — sudah dibayar / sudah diambil</option><option value="BELUM">BELUM — belum dibayar / belum diambil</option></select></div>'
  +'<div class="field c4"><label>Jasa Desain (Rp)</label><input id="t_jasa" type="number" value="0" step="any" oninput="renderCart()"></div>'
  +'<div class="field c4"><label>Biaya Lain (Rp)</label><input id="t_lain" type="number" value="0" step="any" oninput="renderCart()"></div>'
  +'<div class="field c4"><label>Uang Muka (Rp)</label><input id="t_umuka" type="number" value="0" step="any" oninput="renderCart()"></div>'
@@ -330,6 +331,7 @@ function resetFormKasirTotal(){
  // transaksi sebelumnya (pelanggan/biaya/barang lama) ke transaksi baru.
  cart=[];
  const tgl=$('#t_tgl'); if(tgl)tgl.value=new Date().toISOString().slice(0,10);
+ $('#t_status')&&($('#t_status').value='SELESAI');
  $('#t_jasa')&&($('#t_jasa').value=0);
  $('#t_lain')&&($('#t_lain').value=0);
  $('#t_umuka')&&($('#t_umuka').value=0);
@@ -374,7 +376,7 @@ async function simpanTransaksi(){
  if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
  const pel=$('#t_pel')?.value||'';
  if(!pel){$('#hasil').innerHTML='<p class="err">Pilih pelanggan dulu (atau tambah pelanggan baru).</p>';return}
- const body={tgltrans:$('#t_tgl').value,kodepelanggan:pel,jasadesain:parseFloat($('#t_jasa')?.value||0),biayalain:parseFloat($('#t_lain')?.value||0),uangmuka:parseFloat($('#t_umuka')?.value||0),bayar:parseFloat($('#t_bayar')?.value||0),kembalian:Math.max(0,(parseFloat($('#t_umuka')?.value||0)+parseFloat($('#t_bayar')?.value||0))-(cart.reduce((a,c)=>a+c.subtotal,0)+parseFloat($('#t_jasa')?.value||0)+parseFloat($('#t_lain')?.value||0))),detil:cart};
+ const body={tgltrans:$('#t_tgl').value,kodepelanggan:pel,status:($('#t_status')?.value||'SELESAI'),jasadesain:parseFloat($('#t_jasa')?.value||0),biayalain:parseFloat($('#t_lain')?.value||0),uangmuka:parseFloat($('#t_umuka')?.value||0),bayar:parseFloat($('#t_bayar')?.value||0),kembalian:Math.max(0,(parseFloat($('#t_umuka')?.value||0)+parseFloat($('#t_bayar')?.value||0))-(cart.reduce((a,c)=>a+c.subtotal,0)+parseFloat($('#t_jasa')?.value||0)+parseFloat($('#t_lain')?.value||0))),detil:cart};
  const r=await api('POST','/api/transaksi',body);
  invalidateCache();
  $('#hasil').innerHTML='<div class="card">✅ Transaksi tersimpan: <b>'+esc(r.notrans)+'</b> — Total '+rp(r.total)+' <a href="/api/transaksi?id='+encodeURIComponent(r.notrans)+'" target="_blank">Lihat faktur (JSON)</a> · <a href="/api/cetak?id='+encodeURIComponent(r.notrans)+'" target="_blank" onclick="resetFormKasirTotal()">Cetak faktur</a></div>';
@@ -403,7 +405,7 @@ async function simpanDanPrint(){
  if(!cart.length){$('#hasil').innerHTML='<p class="err">Keranjang kosong.</p>';return}
  const pel=$('#t_pel')?.value||'';
  if(!pel){$('#hasil').innerHTML='<p class="err">Pilih pelanggan dulu (atau tambah pelanggan baru).</p>';return}
- const body={tgltrans:$('#t_tgl').value,kodepelanggan:pel,jasadesain:parseFloat($('#t_jasa')?.value||0),biayalain:parseFloat($('#t_lain')?.value||0),uangmuka:parseFloat($('#t_umuka')?.value||0),bayar:parseFloat($('#t_bayar')?.value||0),kembalian:Math.max(0,(parseFloat($('#t_umuka')?.value||0)+parseFloat($('#t_bayar')?.value||0))-(cart.reduce((a,c)=>a+c.subtotal,0)+parseFloat($('#t_jasa')?.value||0)+parseFloat($('#t_lain')?.value||0))),detil:cart};
+ const body={tgltrans:$('#t_tgl').value,kodepelanggan:pel,status:($('#t_status')?.value||'SELESAI'),jasadesain:parseFloat($('#t_jasa')?.value||0),biayalain:parseFloat($('#t_lain')?.value||0),uangmuka:parseFloat($('#t_umuka')?.value||0),bayar:parseFloat($('#t_bayar')?.value||0),kembalian:Math.max(0,(parseFloat($('#t_umuka')?.value||0)+parseFloat($('#t_bayar')?.value||0))-(cart.reduce((a,c)=>a+c.subtotal,0)+parseFloat($('#t_jasa')?.value||0)+parseFloat($('#t_lain')?.value||0))),detil:cart};
  let r;
  try{ r=await api('POST','/api/transaksi',body); }
  catch(e){ $('#hasil').innerHTML='<p class="err">Gagal menyimpan: '+esc(e.message)+'</p>'; return }

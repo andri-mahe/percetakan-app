@@ -908,9 +908,22 @@ def post_transaksi(db, body):
     if not detil:
         return _json({"error": "detil kosong"}, 400)
     today = _today()
-    row = db.fetchone("SELECT COUNT(*) n FROM transaksi WHERE tgltrans=?", (today,)) or {"n": 0}
-    n = int(row.get("n") or 0)
-    notrans = body.get("notrans") or f"TRX{today.replace('-', '')}-{n + 1:04d}"
+    # Nomor transaksi: MAX(nomor urut hari ini)+1, BUKAN COUNT(*)+1 — COUNT
+    # bisa bentrok (UNIQUE) kalau ada transaksi yang dihapus di tengah.
+    _pref = "TRX" + today.replace("-", "") + "-"
+    _rows = db.fetchall("SELECT notrans FROM transaksi WHERE notrans LIKE ?", (_pref + "%",))
+    _mx = 0
+    for _r in _rows:
+        _tail = str(_r.get("notrans") or "").rsplit("-", 1)[-1]
+        # Hanya digit ASCII 1..9 karakter: isdigit() juga True untuk '²'
+        # (int() menolaknya) dan int() bisa ValueError untuk string panjang,
+        # sehingga entri notrans aneh tidak boleh membuat POST 500.
+        if 0 < len(_tail) <= 9 and _tail.isascii() and _tail.isdigit():
+            try:
+                _mx = max(_mx, int(_tail))
+            except ValueError:
+                pass
+    notrans = body.get("notrans") or f"{_pref}{_mx + 1:04d}"
     jasa = float(body.get("jasadesain") or 0)
     lain = float(body.get("biayalain") or 0)
     disk = float(body.get("diskon") or 0)
@@ -919,6 +932,10 @@ def post_transaksi(db, body):
     _by = _ur_num(body.get("bayar"))
     # Kembalian dihitung server (jangan percaya nilai client).
     _kembali = max(0.0, _um + _by - total)
+    # Status hanya boleh BELUM/SELESAI (dipakai dashboard & rekap laporan).
+    _status = str(body.get("status") or "SELESAI").strip().upper()
+    if _status not in ("BELUM", "SELESAI"):
+        return _json({"error": "status harus BELUM atau SELESAI"}, 400)
 
     stmts = [(
         "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,uangmuka,kembalian,status,tglorder,tglestimasi) "
@@ -926,7 +943,7 @@ def post_transaksi(db, body):
         (notrans, body.get("tgltrans") or today, body.get("jns", "JUAL"),
          body.get("kodepelanggan", ""), body.get("kodekaryawan", "K001"),
          body.get("kodesales", ""), body.get("catatan", ""), jasa, lain, disk, total,
-         _by, _um, _kembali, body.get("status", "SELESAI"),
+         _by, _um, _kembali, _status,
          body.get("tglorder", ""), body.get("tglestimasi", "")),
     )]
     for x in detil:
