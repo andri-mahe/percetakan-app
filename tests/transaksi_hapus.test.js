@@ -1,9 +1,10 @@
-// Tes frontend hapus transaksi dari halaman detail Dashboard.
-// - Detail transaksi punya tombol "Hapus transaksi" -> hapusTransaksi().
-// - Batalkan konfirmasi => TIDAK ada request DELETE (tidak ada data hilang).
-// - Konfirmasi => DELETE /api/transaksi?id=<notrans> dengan body konfirmasi=<notrans>,
-//   lalu kembali ke Dashboard + pesan sukses.
-// - DELETE gagal => pesan error tampil, tidak pindah halaman.
+// Tes frontend hapus transaksi, dipindah ke Dashboard.
+// - Tombol merah "Hapus transaksi" ada di daftar Transaksi terakhir (sebelah
+//   tombol Ubah status), memakai indeks baris seperti Ubah status.
+// - Hapus dari daftar bisa TANPA membuka detail dulu: hapusTransaksi(notrans)
+//   langsung konfirmasi + DELETE, lalu dashboard dimuat ulang.
+// - Halaman Detail (Ubah status) TIDAK lagi punya tombol Hapus transaksi.
+// - Batal konfirmasi => tanpa DELETE; gagal => error tampil, daftar tetap.
 
 const fs = require('fs');
 const path = require('path');
@@ -15,7 +16,7 @@ let code = m ? m[1] : '';
 code = code
   .replace(/\$\('#jam'\)[^\n;]*;?/, '')
   .replace(/setInterval\([\s\S]*?\);/, '')
-  .replace(/document\.querySelectorAll\('#menu button'\)\.forEach[\s\S]*?;\n/, '')
+  .replace(/document\.querySelectorAll\('#menu button'\)\.forEach[\s\S]*?;\\n/, '')
   .replace(/\(\(function\(\)\{[\s\S]*?\}\)\(\);/, '')
   .replace(/\bload\(\);/, '');
 
@@ -69,49 +70,61 @@ globalThis.fetch = async function (u, opts) {
   }
   return { ok, status, json: async () => body };
 };
+function delCallsFn() { return __fetchCalls.filter(c => c.opts && c.opts.method === 'DELETE'); }
+
 (async function () {
+  // 0. Dashboard: tombol Hapus ada di daftar, sebelah Ubah status
   __fetchCalls = [];
-  await bukaTransaksi(__trx.notrans);
+  await dash();
   let h = reg('#page').innerHTML;
-  check('detail: tombol Hapus transaksi ada', h.includes('hapusTransaksi()'), h.slice(0, 400));
+  check('dasbor: tombol Hapus transaksi ada di daftar', h.includes('hapusTransaksiIdx(0)') && h.includes('Hapus transaksi'), h.slice(0, 600));
+  check('dasbor: tombol Ubah status tetap ada', h.includes('bukaTransaksiIdx(0)'), h.slice(0, 600));
 
-  // 1. Batal konfirmasi -> tidak ada DELETE
-  __confirmAnswer = false; __fetchCalls = []; __deleted = false;
-  await hapusTransaksi();
-  const delCalls = __fetchCalls.filter(c => c.opts && c.opts.method === 'DELETE');
-  check('batal konfirmasi: confirm dipanggil', __confirmCalls.length === 1, __confirmCalls);
-  check('batal konfirmasi: TIDAK ada DELETE', delCalls.length === 0, delCalls);
-  check('batal konfirmasi: detail tetap tampil', reg('#page').innerHTML.includes(__trx.notrans), '');
-
-  // 2. Konfirmasi -> DELETE dengan konfirmasi=notrans, lalu kembali ke dashboard
-  __confirmAnswer = true; __fetchCalls = []; __registered = {};
-  await hapusTransaksi();
-  const dc = __fetchCalls.find(c => c.opts && c.opts.method === 'DELETE');
-  check('konfirmasi: DELETE terkirim', !!dc, __fetchCalls.map(c => c.u));
-  check('konfirmasi: URL memuat notrans (encodeURIComponent)', !!dc && dc.u === '/api/transaksi?id=' + encodeURIComponent(__trx.notrans), dc && dc.u);
-  let sent = {};
-  try { sent = dc ? JSON.parse(dc.opts.body || '{}') : {}; } catch (e) {}
-  check('konfirmasi: body konfirmasi = notrans', sent.konfirmasi === __trx.notrans, sent);
-  check('konfirmasi: dashboard dimuat ulang', __fetchCalls.some(c => c.u === '/api/dashboard'), __fetchCalls.map(c => c.u));
-  h = reg('#msg').innerHTML;
-  check('konfirmasi: pesan sukses memuat notrans', h.includes('dihapus') && h.includes(__trx.notrans), h.slice(0, 400));
-
-  // 3. DELETE gagal -> error tampil, tidak pindah
-  __trx.notrans = 'ZZTRX-HAPUS-002';
-  __registered = {}; __fetchCalls = []; __deleted = false;
+  // 0b. Detail: TIDAK ada lagi tombol Hapus transaksi
   await bukaTransaksi(__trx.notrans);
+  h = reg('#page').innerHTML;
+  check('detail: TIDAK ada tombol Hapus transaksi', !h.includes('Hapus transaksi') && !h.includes('hapusTransaksi('), h.slice(0, 600));
+
+  // 1. Batal konfirmasi dari daftar -> tidak ada DELETE
+  __confirmAnswer = false; __fetchCalls = []; __deleted = false; __registered = {};
+  await hapusTransaksiIdx(0);
+  check('batal konfirmasi: confirm dipanggil', __confirmCalls.length === 1, __confirmCalls);
+  check('batal konfirmasi: TIDAK ada DELETE', delCallsFn().length === 0, delCallsFn());
+
+  // 2. Konfirmasi dari daftar (tanpa membuka detail) -> DELETE + dashboard reload
+  __confirmAnswer = true; __fetchCalls = []; __confirmCalls = [];
+  _trxDetail = null; // bukti hapus bisa tanpa detail terbuka
+  await hapusTransaksiIdx(0);
+  const dcs = delCallsFn();
+  check('konfirmasi daftar: DELETE terkirim', dcs.length === 1, __fetchCalls.map(c => c.u));
+  check('konfirmasi daftar: URL encodeURIComponent', !!dcs[0] && dcs[0].u === '/api/transaksi?id=' + encodeURIComponent(__trx.notrans), dcs[0] && dcs[0].u);
+  let sent = {};
+  try { sent = dcs[0] ? JSON.parse(dcs[0].opts.body || '{}') : {}; } catch (e) {}
+  check('konfirmasi daftar: body konfirmasi = notrans', sent.konfirmasi === __trx.notrans, sent);
+  check('konfirmasi daftar: dashboard dimuat ulang', __fetchCalls.some(c => c.u === '/api/dashboard'), __fetchCalls.map(c => c.u));
+  h = reg('#msg').innerHTML;
+  check('konfirmasi daftar: pesan sukses memuat notrans', h.includes('dihapus') && h.includes(__trx.notrans), h.slice(0, 400));
+
+  // 3. DELETE gagal -> error tampil, TIDAK pindah halaman (tetap dashboard)
+  __deleted = false; __registered = {}; __fetchCalls = [];
   globalThis.fetch = async function (u, opts) {
     __fetchCalls.push({ u, opts: opts || {} });
     if (u.indexOf('/api/transaksi?id=') === 0 && (opts && opts.method) === 'DELETE')
       return { ok: false, status: 500, json: async () => ({ error: 'gagal hapus' }) };
     if (u.indexOf('/api/transaksi?id=') === 0) return { ok: true, status: 200, json: async () => __trx };
+    if (u === '/api/dashboard')
+      return { ok: true, status: 200, json: async () => ({ trans_hari_ini: 0, omzet_hari_ini: 0, total_barang: 1, total_pelanggan: 1, terakhir: [{ notrans: __trx.notrans, tgltrans: __trx.tgltrans, nama_pelanggan: __trx.nama_pelanggan, total: __trx.total, status: __trx.status }] }) };
     return { ok: true, status: 200, json: async () => ({ ok: true }) };
   };
-  await hapusTransaksi();
+  await dash();
+  window._dashTerakhir = [{ notrans: __trx.notrans }];
+  __fetchCalls = [];
+  await hapusTransaksiIdx(0);
   check('gagal hapus: pesan error tampil', reg('#msg').innerHTML.includes('gagal hapus'), reg('#msg').innerHTML);
+  check('gagal hapus: tidak memuat dashboard ulang', !__fetchCalls.some(c => c.u === '/api/dashboard'), __fetchCalls.map(c => c.u));
 
-  if (__fails.length) { console.log('\\nHASIL: ' + __fails.length + ' GAGAL'); process.exit(1); }
-  console.log('\\nHASIL: SEMUA LULUS');
+  if (__fails.length) { console.log('\\\\nHASIL: ' + __fails.length + ' GAGAL'); process.exit(1); }
+  console.log('\\\\nHASIL: SEMUA LULUS');
 })();
 `;
 

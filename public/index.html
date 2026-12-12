@@ -19,7 +19,8 @@ th{background:#f1f5f9} input,select,textarea{padding:8px;border:1px solid #cbd5e
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .btn{background:#0f766e;color:#fff;border:0;padding:9px 16px;border-radius:8px;cursor:pointer;font-weight:700}
 .btn2{background:#e2e8f0;border:0;padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:700}
-.btn.danger{background:#b91c1c;color:#fff}
+.btn.danger{background:#b91c1c;color:#fff;border:0}
+.btn2.danger{background:#b91c1c;color:#fff}
 .btn-teal{background:#0f766e;color:#fff;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:700;white-space:nowrap}
 .btn2-teal{background:#e2e8f0;border:0;padding:8px 14px;border-radius:8px;cursor:pointer;font-weight:700;white-space:nowrap}
 .kpi{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
@@ -101,7 +102,7 @@ async function dash(){
  +`<div class="box">Total barang<b>${d.total_barang}</b></div>`
  +`<div class="box">Total pelanggan<b>${d.total_pelanggan}</b></div></div>`
  +'<div class="card"><h3>Transaksi terakhir</h3><table><tr><th>No Trans</th><th>Tanggal</th><th>Pelanggan</th><th>Total</th><th>Status</th><th>Aksi</th></tr>'
- +d.terakhir.map((t,i)=>`<tr><td>${esc(t.notrans)}</td><td>${esc(t.tgltrans)}</td><td>${esc(t.nama_pelanggan||t.kodepelanggan||'-')}</td><td>${rp(t.total)}</td><td>${esc(t.status)}</td><td><button type="button" class="btn2" onclick="bukaTransaksiIdx(${i})">Ubah status</button></td></tr>`).join('')
+ +d.terakhir.map((t,i)=>`<tr><td>${esc(t.notrans)}</td><td>${esc(t.tgltrans)}</td><td>${esc(t.nama_pelanggan||t.kodepelanggan||'-')}</td><td>${rp(t.total)}</td><td>${esc(t.status)}</td><td><button type="button" class="btn2" onclick="bukaTransaksiIdx(${i})">Ubah status</button> <button type="button" class="btn2 danger" onclick="hapusTransaksiIdx(${i})">Hapus transaksi</button></td></tr>`).join('')
  +'</table></div>';
 }
 let _trxDetail=null;
@@ -136,7 +137,6 @@ async function bukaTransaksi(notrans){
  +'<p class="hint" id="d_hasil"></p>'
  +'<div class="actions"><button type="button" class="btn" onclick="simpanStatusTransaksi()">Simpan status</button>'
  +' <a class="btn2" href="/api/cetak?id='+encodeURIComponent(d.notrans)+'" target="_blank" style="text-decoration:none">Cetak faktur</a>'
- +' <button type="button" class="btn danger" onclick="hapusTransaksi()">Hapus transaksi</button>'
  +' <button type="button" class="btn2" onclick="dash()">Kembali ke Dashboard</button></div>'
  +'</div>';
  const _um=$('#d_umuka'), _by=$('#d_bayar');
@@ -188,21 +188,27 @@ async function simpanStatusTransaksi(){
  }catch(e){showErr(e)}
 }
 let _hapusProses=false;
-async function hapusTransaksi(){
- const d=_trxDetail;
- if(!d||!d.notrans){showErr(new Error('Transaksi belum dibuka'));return}
+function hapusTransaksiIdx(i){
+ const t=(window._dashTerakhir||[])[i];
+ if(!t||!t.notrans){showErr(new Error('Transaksi tidak ditemukan di daftar'));return}
+ return hapusTransaksi(t.notrans);
+}
+async function hapusTransaksi(notrans){
+ const nt=String(notrans||'').trim();
+ if(!nt){showErr(new Error('Transaksi belum dipilih'));return}
  if(_hapusProses){return}
- const pesan='Hapus transaksi '+d.notrans+'?\n\nRincian transaksi akan dihapus permanen dan tidak bisa dikembalikan.';
- if(!confirm(pesan))return;
+ const pesan='Hapus transaksi '+nt+'?\n\nSeluruh rincian transaksi ikut terhapus permanen dan tidak bisa dikembalikan. Jumlah stok terkait akan dikoreksi balik (transaksi Kasir).';
+ if(!confirm(pesan)){return}
  _hapusProses=true;
  try{
-  const r=await api('DELETE','/api/transaksi?id='+encodeURIComponent(d.notrans),{konfirmasi:d.notrans});
+  const r=await api('DELETE','/api/transaksi?id='+encodeURIComponent(nt),{konfirmasi:nt});
   invalidateCache();
-  _trxDetail=null;
   cur='dash';
+  _trxDetail=null;
   await dash();
   const m=$('#msg');
-  if(m)m.innerHTML='<div class="card">✅ Transaksi <b>'+esc(r.notrans)+'</b> dihapus ('+(r.detil_dihapus||0)+' rincian'+(r.stok_dikoreksi?' · stok dikoreksi':'' )+').</div>';
+  const jmlDetil=Number(r.detil_dihapus);
+  if(m)m.innerHTML='<div class="card">✅ Transaksi <b>'+esc(nt)+'</b> dihapus'+(isFinite(jmlDetil)?(' ('+jmlDetil+' rincian'):'')+(r.stok_dikoreksi?' · stok dikoreksi':'')+'.</div>';
  }catch(e){showErr(e)}
  finally{_hapusProses=false}
 }
