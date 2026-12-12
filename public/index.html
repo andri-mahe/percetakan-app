@@ -120,6 +120,14 @@ async function bukaTransaksi(notrans){
  +'<b>Pelanggan:</b> '+esc(d.nama_pelanggan||d.kodepelanggan||'-')+(d.catatan?'<br><b>Catatan:</b> '+esc(d.catatan):'')+'</p>'
  +'<table><tr><th>Pesanan</th><th>Kode Barang</th><th>Qty</th><th>Satuan</th><th>Harga</th><th>Subtotal</th></tr>'+rows+'</table>'
  +'<p class="mut">Jasa desain: <b>'+rp(d.jasadesain)+'</b> · Biaya lain: <b>'+rp(d.biayalain)+'</b> · Diskon: <b>'+rp(d.diskon)+'</b> · <b>Total: '+rp(d.total)+'</b></p>'
+ +'<h4 class="sec">Pembayaran</h4>'
+ +'<div class="g12">'
+ +'<div class="field c4"><label>Uang Muka</label><input id="d_umuka" type="number" min="0" step="any" inputmode="decimal"></div>'
+ +'<div class="field c4"><label>Bayar</label><input id="d_bayar" type="number" min="0" step="any" inputmode="decimal"></div>'
+ +'</div>'
+ +'<p class="hint">Isi angka polos tanpa titik ribuan — contoh: <b>34250</b>.</p>'
+ +'<p class="hint" id="d_sisa"></p>'
+ +'<div class="actions"><button type="button" class="btn" onclick="simpanPembayaran()">Simpan pembayaran</button></div>'
  +'<h4 class="sec">Status pembayaran / pengambilan</h4>'
  +'<div class="g12"><div class="field c4"><label>Status</label><select id="d_status">'
  +'<option value="BELUM"'+(st==='BELUM'?' selected':'')+'>BELUM — belum dibayar / belum diambil</option>'
@@ -131,6 +139,39 @@ async function bukaTransaksi(notrans){
  +' <button type="button" class="btn danger" onclick="hapusTransaksi()">Hapus transaksi</button>'
  +' <button type="button" class="btn2" onclick="dash()">Kembali ke Dashboard</button></div>'
  +'</div>';
+ const _um=$('#d_umuka'), _by=$('#d_bayar');
+ if(_um){_um.value=String(Number(d.uangmuka||0)); _um.oninput=renderSisaPembayaran}
+ if(_by){_by.value=String(Number(d.bayar||0)); _by.oninput=renderSisaPembayaran}
+ renderSisaPembayaran();
+}
+function renderSisaPembayaran(){
+ const d=_trxDetail; if(!d)return;
+ const el=$('#d_sisa'); if(!el)return;
+ const total=Number(d.total||0);
+ const um=Number(($('#d_umuka')||{}).value||0)||0;
+ const by=Number(($('#d_bayar')||{}).value||0)||0;
+ if(um<0||by<0){el.innerHTML='Nilai tidak boleh negatif.';return}
+ const sisa=total-um-by;
+ el.innerHTML = sisa>0 ? 'Kekurangan: <b>'+rp(sisa)+'</b>'+(um+by>0?' (terbayar '+rp(um+by)+')':'')
+   : (sisa<0 ? 'Kembalian: <b>'+rp(-sisa)+'</b>' : 'Lunas ✅');
+}
+let _bayarProses=false;
+async function simpanPembayaran(){
+ const d=_trxDetail;
+ if(!d||!d.notrans){showErr(new Error('Transaksi belum dibuka'));return}
+ if(_bayarProses)return;
+ const um=Number(($('#d_umuka')||{}).value||0)||0;
+ const by=Number(($('#d_bayar')||{}).value||0)||0;
+ if(!isFinite(um)||!isFinite(by)||um<0||by<0){showErr(new Error('Nilai Uang Muka/Bayar tidak valid (tidak boleh negatif).'));return}
+ _bayarProses=true;
+ try{
+  const r=await api('POST','/api/transaksi/bayar',{notrans:d.notrans,uangmuka:um,bayar:by});
+  invalidateCache();
+  await bukaTransaksi(d.notrans);
+  const out=$('#d_hasil');
+  if(out)out.textContent='Pembayaran tersimpan: Uang Muka '+rp(r.uangmuka)+' · Bayar '+rp(r.bayar)+' · '+(r.kembalian>0?('Kembalian '+rp(r.kembalian)):(r.kekurangan>0?('Kekurangan '+rp(r.kekurangan)):'Lunas'));
+ }catch(e){showErr(e)}
+ finally{_bayarProses=false}
 }
 async function simpanStatusTransaksi(){
  const d=_trxDetail;

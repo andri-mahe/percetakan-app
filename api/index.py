@@ -302,6 +302,9 @@ def handle(method, path, query_string="", body=None):
         if parsed_path == "/api/transaksi/status" and method == "POST":
             return post_transaksi_status(db, body or {})
 
+        if parsed_path == "/api/transaksi/bayar" and method == "POST":
+            return post_transaksi_bayar(db, body or {})
+
         if parsed_path == "/api/transaksi" and method == "DELETE":
             return delete_transaksi(db, qs, body or {})
 
@@ -823,12 +826,14 @@ def cetak(db, notrans, auto_print=False):
     total_jenis = len(d) + (1 if jasa > 0 else 0) + (1 if lain > 0 else 0)
     subtotal = sum(_num(x.get("subtotal")) for x in d) + jasa + lain - disk
     total = _num(t.get("total")) or subtotal
-    # Uang Muka = kolom uangmuka; Bayar = kolom bayar. Baris lama
-    # (uangmuka 0 tetapi bayar terisi, mis. data sebelum kolom uangmuka
-    # ada) ditampilkan sebagai uang muka supaya konsisten dengan nota lama.
+    # Uang Muka = kolom uangmuka; Bayar = kolom bayar. Baris lama hasil impor
+    # (sumber kosong, uangmuka 0 tetapi bayar terisi) ditampilkan sebagai uang
+    # muka supaya konsisten dengan nota lama. Transaksi Kasir (sumber KASIR)
+    # tidak memakai heuristik ini karena nilainya eksplisit.
     _um = _num(t.get("uangmuka"))
     _by = _num(t.get("bayar"))
-    if _um == 0 and _by > 0:
+    _legacy = str(t.get("sumber") or "").strip().upper() != "KASIR"
+    if _um == 0 and _by > 0 and _legacy:
         uang_muka, bayar = _by, 0.0
     else:
         uang_muka, bayar = _um, _by
@@ -973,6 +978,64 @@ def post_transaksi(db, body):
     stmts.append(log_stmt(f"Transaksi {notrans} total {total}"))
     db.executescript_tx(stmts)
     return _json({"ok": True, "notrans": notrans, "total": total}, 201)
+
+
+def _uang_arg(v):
+    """Parse nominal uang dari client: None/'' -> 0.0; negatif/bukan angka -> ValueError."""
+    if v is None or (isinstance(v, str) and not v.strip()):
+        return 0.0
+    if isinstance(v, bool):
+        raise ValueError("bukan angka")
+    if isinstance(v, (int, float)):
+        try:
+            x = float(v)
+        except (OverflowError, ValueError):
+            raise ValueError("angka terlalu besar")
+    elif isinstance(v, str):
+        s = v.strip()
+        if not re.fullmatch(r"[0-9]+([.,][0-9]+)?", s):
+            raise ValueError("bukan angka")
+        if re.fullmatch(r"[0-9]+[.,][0-9]{3}", s):
+            # "5.000" ambigu: bisa 5000 (ribuan) atau 5 (desimal). Tolak supaya
+            # tidak diam-diam jadi 1000x lebih kecil.
+            raise ValueError("pakai angka polos tanpa titik ribuan, mis. 34250")
+        x = float(s.replace(",", "."))
+    else:
+        raise ValueError("bukan angka")
+    if x != x or x in (float("inf"), float("-inf")) or x < 0:
+        raise ValueError("harus angka >= 0")
+    return round(x, 2)
+
+
+def post_transaksi_bayar(db, body):
+    """Simpan Uang Muka & Bayar untuk transaksi yang sudah ada.
+
+    Dipakai halaman Detail Transaksi (dashboard) supaya pembayaran bisa diisi /
+    diubah setelah transaksi dibuat. Kembalian selalu dihitung server:
+    max(0, uangmuka+bayar-total); nilai kembalian dari client diabaikan.
+    Total & status transaksi tidak diubah di sini.
+    """
+    notrans = str(body.get("notrans") or "").strip()
+    if not notrans:
+        return _json({"error": "notrans kosong"}, 400)
+    try:
+        um = _uang_arg(body.get("uangmuka"))
+        by = _uang_arg(body.get("bayar"))
+    except ValueError as e:
+        return _json({"error": f"uangmuka/bayar harus angka >= 0 ({e})"}, 400)
+    row = db.fetchone(
+        "SELECT notrans,total FROM transaksi WHERE notrans=?", (notrans,))
+    if not row:
+        return _json({"error": "transaksi tidak ditemukan"}, 404)
+    total = float(row.get("total") or 0)
+    kemb = max(0.0, um + by - total)
+    kurang = max(0.0, total - um - by)
+    db.execute("UPDATE transaksi SET uangmuka=?,bayar=?,kembalian=? WHERE notrans=?",
+               (um, by, kemb, notrans))
+    db.execute(*log_stmt(f"Bayar {notrans}: UM {um} + Bayar {by} (total {total}, kembalian {kemb})"))
+    db.commit()
+    return _json({"ok": True, "notrans": notrans, "total": total, "uangmuka": um,
+                  "bayar": by, "kembalian": kemb, "kekurangan": kurang})
 
 
 def delete_transaksi(db, qs, body):

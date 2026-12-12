@@ -31,6 +31,9 @@
     "api/transaksi/status.py": {
       "maxDuration": 60
     },
+    "api/transaksi/bayar.py": {
+      "maxDuration": 60
+    },
     "api/laporan.py": {
       "maxDuration": 60
     },
