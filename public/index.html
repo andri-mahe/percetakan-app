@@ -65,6 +65,10 @@ label{display:block;font-size:13px;font-weight:600;margin-bottom:5px}
 </nav><main><div id="msg"></div><div id="page"></div></main>
 <script>
 const $=s=>document.querySelector(s); const rp=n=>'Rp '+Number(n||0).toLocaleString('id-ID');
+// Pembulatan 4 desimal: 0.1*0.2 = 0.020000000000000004 -> 0.02
+const r4=n=>Math.round(Number(n||0)*10000)/10000;
+// Satuan MTR dinormalisasi sama seperti backend (cetak): 'mtr'/' MTR ' = MTR.
+const satMTR=s=>String(s??'').trim().toUpperCase()==='MTR';
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 async function api(m,u,b){const r=await fetch(u,{method:m,headers:{'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error||r.status);return j}
 // --- PERF: cache GET per sesi (pindah tab instan, tidak fetch ulang) ---
@@ -371,11 +375,16 @@ function pilihBarang(){
 function pratinjauItem(){
  const el=$('#t_pratinjauItem'); if(!el)return;
  const x=(window._barang||[]).find(v=>v.kode===$('#t_brg')?.value); if(!x){el.textContent='';return}
- const jml=parseFloat($('#t_jml')?.value||1), pj=parseFloat($('#t_pj')?.value||0), lb=parseFloat($('#t_lb')?.value||0);
+ const jml=r4(parseFloat($('#t_jml')?.value||1)), pj=r4(parseFloat($('#t_pj')?.value||0)), lb=r4(parseFloat($('#t_lb')?.value||0));
  let hrg=parseFloat($('#t_hrg')?.value||0); if(!hrg)hrg=x.hrg_jual;
- let jmlEf=jml; if(pj>0&&lb>0&&x.kodesatuan==='MTR')jmlEf=jml*pj*lb;
- const sub=hrg*jmlEf;
- el.textContent='Pratinjau: '+jmlEf+' x '+rp(hrg)+' = '+rp(sub)+(pj>0&&lb>0?(' (panjang×lebar='+pj+'×'+lb+')'):'');
+ let jmlEf=jml, ukuran='';
+ if(pj>0&&lb>0&&satMTR(x.kodesatuan)){
+  // Ukuran dipakai apa adanya: "4 × 2" (bukan 8 x 4). Jumlah>1 jadi pengali.
+  ukuran=(jml!==1?r4(jml)+' × ':'')+pj+' × '+lb;
+  jmlEf=r4(jml*pj*lb);
+ }
+ const sub=r4(hrg*jmlEf);
+ el.textContent='Pratinjau: '+(ukuran?ukuran+' = ':'')+jmlEf+' '+(x.kodesatuan||'')+' × '+rp(hrg)+' = '+rp(sub)+(ukuran?' ('+pj+' m × '+lb+' m)':'');
 }
 function _setVal(sel,v){const el=$(sel); if(el)el.value=v}
 function resetTambahItem(){
@@ -429,10 +438,11 @@ function resetFormKasirTotal(){
 function addCart(){
  const sel=$('#t_brg'); const x=window._barang.find(v=>v.kode===sel.value);
  if(!x){$('#hasil').innerHTML='<p class="err">Pilih barang dulu (atau tambah barang baru).</p>';return}
- const jml=parseFloat($('#t_jml')?.value||1), pj=parseFloat($('#t_pj')?.value||0), lb=parseFloat($('#t_lb')?.value||0);
+ const jml=r4(parseFloat($('#t_jml')?.value||1)), pj=r4(parseFloat($('#t_pj')?.value||0)), lb=r4(parseFloat($('#t_lb')?.value||0));
  let hrg=parseFloat($('#t_hrg')?.value||0); if(!hrg)hrg=x.hrg_jual;
- let jmlEf=jml; if(pj>0&&lb>0&&x.kodesatuan==='MTR') jmlEf=jml*pj*lb;
- cart.push({kodebarang:x.kode,namapesanan:($('#t_pesanan')?.value||x.nama),satuanjual:x.kodesatuan,jmljual:jmlEf,panjang:pj,lebar:lb,hrg_beli:x.hrg_beli,hrg_jual:hrg,hrg_terjual:hrg*jmlEf,subtotal:hrg*jmlEf});
+ let jmlEf=jml; if(pj>0&&lb>0&&satMTR(x.kodesatuan)) jmlEf=r4(jml*pj*lb);
+ const sub=r4(hrg*jmlEf);
+ cart.push({kodebarang:x.kode,namapesanan:($('#t_pesanan')?.value||x.nama),satuanjual:x.kodesatuan,jmljual:jmlEf,panjang:pj,lebar:lb,hrg_beli:x.hrg_beli,hrg_jual:hrg,hrg_terjual:sub,subtotal:sub});
  resetTambahItem();
 }
 function renderCart(){
@@ -443,7 +453,7 @@ function renderCart(){
  const diterima=umuka+bayar;
  const kurang=Math.max(0,tot-diterima), kembali=Math.max(0,diterima-tot);
  $('#cartBox').innerHTML='<div class="tblwrap"><table><tr><th>Pesanan</th><th>Jml</th><th>Satuan</th><th>Harga</th><th>Subtotal</th><th></th></tr>'
- +(cart.length?cart.map((c,i)=>`<tr><td>${esc(c.namapesanan)}<br><small>${esc(c.kodebarang)}</small></td><td>${c.jmljual}</td><td>${esc(c.satuanjual)}</td><td>${rp(c.hrg_terjual/c.jmljual||0)}</td><td><b>${rp(c.subtotal)}</b></td><td><button type="button" class="btn2" onclick="cart.splice(${i},1);renderCart()">hapus</button></td></tr>`).join(''):'<tr><td colspan="6">Keranjang kosong — tambah item di atas.</td></tr>')
+ +(cart.length?cart.map((c,i)=>`<tr><td>${esc(c.namapesanan)}<br><small>${esc(c.kodebarang)}</small></td><td>${(satMTR(c.satuanjual)&&c.panjang>0&&c.lebar>0)?(c.panjang+' × '+c.lebar+'<br><small>= '+c.jmljual+' '+esc(c.satuanjual)+'</small>'):c.jmljual}</td><td>${esc(c.satuanjual)}</td><td>${rp(c.hrg_terjual/c.jmljual||0)}</td><td><b>${rp(c.subtotal)}</b></td><td><button type="button" class="btn2" onclick="cart.splice(${i},1);renderCart()">hapus</button></td></tr>`).join(''):'<tr><td colspan="6">Keranjang kosong — tambah item di atas.</td></tr>')
  +'</table></div><div class="totbar"><span>Penjualan barang: <b>'+rp(subBrg)+'</b></span><span>Jasa desain: <b>'+rp(jasa)+'</b></span><span>Biaya lain: <b>'+rp(lain)+'</b></span><span>Total (item + jasa desain + biaya lain): <b>'+rp(tot)+'</b></span><span>Uang Muka: <b>'+rp(umuka)+'</b></span><span>Bayar: <b>'+rp(bayar)+'</b></span>'+(kembali>0?'<span>Kembalian: <b>'+rp(kembali)+'</b></span>':'<span>Kekurangan: <b>'+rp(kurang)+'</b></span>')+'</div>';
 }
 async function simpanTransaksi(){

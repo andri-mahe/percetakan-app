@@ -790,11 +790,13 @@ def cetak(db, notrans, auto_print=False):
         return f"{_num(v):,.0f}".replace(",", ".")
 
     def _qty(v):
+        # Format angka tanpa notasi eksponen (5e-05) dan tanpa nol berlebih.
         try:
             f = float(v or 0)
         except Exception:
             return str(v or 0)
-        return str(int(f)) if f == int(f) else ("%g" % f)
+        s = ("%.4f" % f).rstrip("0").rstrip(".")
+        return "0" if s in ("", "-0", "-") else s
 
     def _tgl(v):
         s = str(v or "")
@@ -811,9 +813,25 @@ def cetak(db, notrans, auto_print=False):
         jml = esc(_qty(x.get("jmljual")))
         sub = _rp(x.get("subtotal"))
         pj = _num(x.get("panjang"))
-        # Format lama: "1 x 1(cetak 8) : 32.000" -> qty x panjang(satuan) : subtotal
-        rinc = "%s x %s(%s) : %s" % (jml, esc(_qty(pj) if pj else "1"),
-                                    esc(x.get("satuanjual") or ""), sub)
+        lb = _num(x.get("lebar"))
+        jmlv = _num(x.get("jmljual"))
+        _sat = str(x.get("satuanjual") or "").strip().upper()
+        # Baris MTR berukuran (panjang & lebar terisi) ditulis apa adanya:
+        # "4 x 2 (MTR) : 136.000" — bukan luasnya sebagai jumlah ("8 x 4").
+        # Hanya untuk satuan MTR: item PCS/LBR yang kebetulan menyimpan panjang/
+        # lebar tetap memakai format lama (jangan cetak qty pecahan).
+        if _sat == "MTR" and pj > 0 and lb > 0:
+            _base = round(jmlv / (pj * lb), 4) if pj * lb > 0 else jmlv
+            _dim = "%s x %s" % (_qty(pj), _qty(lb))
+            if abs(_base - 1) < 0.00005:
+                _jml_txt = _dim
+            else:
+                _jml_txt = "%s x %s" % (_qty(_base), _dim)
+            rinc = "%s (%s) : %s" % (_jml_txt, esc(x.get("satuanjual") or ""), sub)
+        else:
+            # Format lama (persis seperti sebelumnya): "1 x 1(PCS) : 32.000"
+            rinc = "%s x %s(%s) : %s" % (jml, esc(_qty(pj) if pj else "1"),
+                                        esc(x.get("satuanjual") or ""), sub)
         lines.append(
             '<div class="item"><div>%s</div><div>%s</div></div>' % (nama, rinc))
     jasa = _num(t.get("jasadesain"))
@@ -940,10 +958,25 @@ def post_transaksi(db, body):
             except ValueError:
                 pass
     notrans = body.get("notrans") or f"{_pref}{_mx + 1:04d}"
-    jasa = float(body.get("jasadesain") or 0)
-    lain = float(body.get("biayalain") or 0)
-    disk = float(body.get("diskon") or 0)
-    total = sum(float(x.get("subtotal") or 0) for x in detil) + jasa + lain - disk
+    jasa = round(float(body.get("jasadesain") or 0), 2)
+    lain = round(float(body.get("biayalain") or 0), 2)
+    disk = round(float(body.get("diskon") or 0), 2)
+    # Bulatkan dulu tiap rincian, lalu jumlahkan nilai yang SAMA dengan yang
+    # di-INSERT supaya total == sum(subtotal) + jasa + lain - disk persis.
+    # (Juga membuang derau float: 0.1*0.2 = 0.020000000000000004 -> 0.02.)
+    _det = []
+    for x in detil:
+        _det.append((
+            x.get("kodebarang", ""), x.get("namapesanan", ""), x.get("satuanjual", "PCS"),
+            round(float(x.get("jmljual") or 0), 4),
+            round(float(x.get("panjang") or 0), 4),
+            round(float(x.get("lebar") or 0), 4),
+            round(float(x.get("hrg_beli") or 0), 2),
+            round(float(x.get("hrg_jual") or 0), 2),
+            round(float(x.get("hrg_terjual") or 0), 2),
+            round(float(x.get("subtotal") or 0), 2),
+        ))
+    total = round(sum(r[9] for r in _det) + jasa + lain - disk, 2)
     _um = _ur_num(body.get("uangmuka"))
     _by = _ur_num(body.get("bayar"))
     # Kembalian dihitung server (jangan percaya nilai client).
@@ -962,18 +995,15 @@ def post_transaksi(db, body):
          _by, _um, _kembali, _status,
          body.get("tglorder", ""), body.get("tglestimasi", ""), "KASIR"),
     )]
-    for x in detil:
+    for (_kb, _np, _sj, _jml, _pj, _lb, _hb, _hj, _ht, _sub) in _det:
         stmts.append((
             "INSERT INTO transaksi_detil(notrans,kodebarang,namapesanan,satuanjual,jmljual,panjang,lebar,hrg_beli,hrg_jual,hrg_terjual,subtotal) "
             "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
-            (notrans, x.get("kodebarang", ""), x.get("namapesanan", ""), x.get("satuanjual", "PCS"),
-             float(x.get("jmljual") or 0), float(x.get("panjang") or 0), float(x.get("lebar") or 0),
-             float(x.get("hrg_beli") or 0), float(x.get("hrg_jual") or 0),
-             float(x.get("hrg_terjual") or 0), float(x.get("subtotal") or 0)),
+            (notrans, _kb, _np, _sj, _jml, _pj, _lb, _hb, _hj, _ht, _sub),
         ))
         stmts.append((
             "UPDATE md_barang SET stok_keluar=COALESCE(stok_keluar,0)+? WHERE kode=?",
-            (float(x.get("jmljual") or 0), x.get("kodebarang", "")),
+            (_jml, _kb),
         ))
     stmts.append(log_stmt(f"Transaksi {notrans} total {total}"))
     db.executescript_tx(stmts)
