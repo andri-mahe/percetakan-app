@@ -18,6 +18,13 @@ table{width:100%;border-collapse:collapse;font-size:14px} th,td{border-bottom:1p
 th{background:#f1f5f9} input,select,textarea{padding:8px;border:1px solid #cbd5e1;border-radius:8px;width:100%;max-width:100%;font:inherit}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
 .btn{background:#0f766e;color:#fff;border:0;padding:9px 16px;border-radius:8px;cursor:pointer;font-weight:700}
+.trxfilters{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin:0 0 12px}
+.trxfilters label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#475569;font-weight:700}
+.trxfilters input,.trxfilters select{padding:7px 9px;border:1px solid #cbd5e1;border-radius:8px;font:inherit;font-size:13px;background:#fff;color:#0f172a}
+.trxfilters input[type=search]{min-width:220px}
+.trxinfo{font-size:12px;color:#475569;margin:0 0 8px}
+.pager{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px;font-size:13px;color:#334155}
+.pager .btn2[disabled]{opacity:.5;cursor:not-allowed}
 .btn2{background:#e2e8f0;border:0;padding:9px 14px;border-radius:8px;cursor:pointer;font-weight:700}
 .btn.danger{background:#b91c1c;color:#fff;border:0}
 .btn2.danger{background:#b91c1c;color:#fff}
@@ -87,7 +94,7 @@ async function apiGet(u){
 function invalidateCache(){for(const k in _cache)delete _cache[k]}
 function showErr(e){$('#msg').innerHTML='<div class="card err">'+esc(e.message)+'</div>'}
 let cur='dash';
-document.querySelectorAll('#menu button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#menu button').forEach(x=>x.classList.remove('on'));b.classList.add('on');cur=b.dataset.t;load()});
+document.querySelectorAll('#menu button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#menu button').forEach(x=>x.classList.remove('on'));b.classList.add('on');cur=b.dataset.t;_trxReqSeq++;clearTimeout(_trxCariTimer);load()});
 setInterval(()=>{$('#jam').textContent=new Date().toLocaleString('id-ID')},1000);
 // Prefetch katalog saat halaman pertama dibuka (paralel, tak memblokir):
 // saat user pindah ke Kasir/Barang, datanya sudah siap -> terasa instan.
@@ -97,17 +104,85 @@ async function load(){
  try{ if(cur==='dash')await dash(); else if(cur==='kasir')await kasir(); else if(cur==='barang')await barang(); else if(cur==='pelanggan')await pelanggan(); else if(cur==='laporan')await laporan(); else if(cur==='import')await imp(); }
  catch(e){showErr(e)}
 }
+let _trxFilter={bulan:'',status:'SEMUA',sort:'baru',q:'',page:1,per_page:25};
+let _trxCariTimer=null;
+let _trxReqSeq=0, _trxFokusQ=false;
+function bulanSekarang(){const n=new Date();return n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')}
+function _opsiStatus(x){return ['SEMUA','BELUM','SELESAI'].map(v=>`<option value="${v}"${v===x?' selected':''}>${v==='SEMUA'?'Semua status':v}</option>`).join('')}
+function _opsiSort(x){return [['baru','Terbaru dulu'],['lama','Terlama dulu'],['status','BELUM dulu']].map(a=>`<option value="${a[0]}"${a[0]===x?' selected':''}>${a[1]}</option>`).join('')}
+function _syncFilterDariDom(){
+ _trxFilter.bulan=($('#trx_bulan')&&$('#trx_bulan').value)||_trxFilter.bulan||bulanSekarang();
+ _trxFilter.status=($('#trx_status')&&$('#trx_status').value)||'SEMUA';
+ _trxFilter.sort=($('#trx_sort')&&$('#trx_sort').value)||'baru';
+ _trxFilter.q=(($('#trx_q')&&$('#trx_q').value)||'').trim();
+ const per=Number(($('#trx_per')&&$('#trx_per').value)||0); if(per>0)_trxFilter.per_page=per;
+}
 async function dash(){
+ // Batalkan permintaan daftar lama & pencarian tertunda: responsnya tidak
+ // boleh menimpa halaman yang baru dirender.
+ _trxReqSeq++; clearTimeout(_trxCariTimer);
+ const seqDash=_trxReqSeq;
  const d=await apiGet('/api/dashboard');
- window._dashTerakhir=d.terakhir||[];
+ if(seqDash!==_trxReqSeq)return; // muatTrx baru berjalan saat dash() menunggu: jangan timpa
+ _trxFilter={bulan:d.trx_bulan||bulanSekarang(),status:d.trx_status||'SEMUA',sort:d.trx_sort||'baru',
+             q:d.trx_q||'',page:d.trx_page||1,per_page:d.trx_per_page||25};
  $('#page').innerHTML='<div class="kpi">'
  +`<div class="box">Transaksi hari ini<b>${d.trans_hari_ini}</b></div>`
  +`<div class="box">Omzet hari ini<b>${rp(d.omzet_hari_ini)}</b></div>`
  +`<div class="box">Total barang<b>${d.total_barang}</b></div>`
  +`<div class="box">Total pelanggan<b>${d.total_pelanggan}</b></div></div>`
- +'<div class="card"><h3>Transaksi terakhir</h3><table><tr><th>No Trans</th><th>Tanggal</th><th>Pelanggan</th><th>Total</th><th>Status</th><th>Aksi</th></tr>'
- +d.terakhir.map((t,i)=>`<tr><td>${esc(t.notrans)}</td><td>${esc(t.tgltrans)}</td><td>${esc(t.nama_pelanggan||t.kodepelanggan||'-')}</td><td>${rp(t.total)}</td><td>${esc(t.status)}</td><td><button type="button" class="btn2" onclick="bukaTransaksiIdx(${i})">Ubah status</button> <button type="button" class="btn2 danger" onclick="hapusTransaksiIdx(${i})">Hapus transaksi</button></td></tr>`).join('')
- +'</table></div>';
+ +'<div class="card"><h3>Daftar Transaksi</h3>'
+ +'<div class="trxfilters">'
+ +`<label>Bulan <input type="month" id="trx_bulan" value="${esc(_trxFilter.bulan)}" onchange="ubahFilterTrx()"></label>`
+ +`<label>Status <select id="trx_status" onchange="ubahFilterTrx()">${_opsiStatus(_trxFilter.status)}</select></label>`
+ +`<label>Urutkan <select id="trx_sort" onchange="ubahFilterTrx()">${_opsiSort(_trxFilter.sort)}</select></label>`
+ +`<label>Cari <input id="trx_q" type="search" placeholder="no trans / nama / kode pelanggan" value="${esc(_trxFilter.q)}" oninput="cariTrxNanti()"></label>`
+ +' <button type="button" class="btn2" onclick="ubahFilterTrx()">Cari</button>'
+ +'</div><div id="trxBox"></div></div>';
+ const b=$('#trx_bulan'); if(b)b.value=_trxFilter.bulan;
+ _trxFokusQ=false;
+ renderTrxDaftar(d);
+}
+function cariTrxNanti(){clearTimeout(_trxCariTimer);_trxCariTimer=setTimeout(()=>{ubahFilterTrx()},350)}
+function ubahFilterTrx(){
+ clearTimeout(_trxCariTimer);
+ _syncFilterDariDom();
+ _trxFilter.page=1;
+ return muatTrx();
+}
+async function muatTrx(page){
+ _syncFilterDariDom();
+ if(page)_trxFilter.page=Math.max(1,Number(page)||1);
+ const f=_trxFilter, seq=++_trxReqSeq;
+ _trxFokusQ=(document.activeElement&&document.activeElement.id==='trx_q')||_trxFokusQ;
+ const qs=new URLSearchParams({hanya_trx:'1',bulan:f.bulan,status:f.status,sort:f.sort,q:f.q||'',page:f.page,per_page:f.per_page});
+ try{
+  const d=await api('GET','/api/dashboard?'+qs.toString());
+  if(seq!==_trxReqSeq)return; // respons lama yang tiba belakangan: abaikan
+  _trxFilter={bulan:d.trx_bulan,status:d.trx_status,sort:d.trx_sort,q:d.trx_q,page:d.trx_page,per_page:d.trx_per_page};
+  renderTrxDaftar(d);
+ }catch(e){if(seq===_trxReqSeq)showErr(e)}
+}
+function renderTrxDaftar(d){
+ const rows=d.terakhir||[];
+ window._dashTerakhir=rows;
+ const per=Number(d.trx_per_page||_trxFilter.per_page||25), total=Number(d.trx_total||0);
+ const page=Number(d.trx_page||1), tp=Number(d.trx_total_pages||1);
+ const dari=total?((page-1)*per+1):0, sampai=Math.min(page*per,total);
+ if(!$('#trxBox'))return;
+ $('#trxBox').innerHTML='<div class="trxinfo">Menampilkan <b>'+dari+'–'+sampai+'</b> dari <b>'+total+'</b> transaksi · '+esc(_trxFilter.bulan||'')+'</div>'
+  +'<div class="tblwrap"><table><tr><th>No Trans</th><th>Tanggal</th><th>Pelanggan</th><th>Total</th><th>Status</th><th>Aksi</th></tr>'
+  +(rows.length?rows.map((t,i)=>`<tr><td>${esc(t.notrans)}</td><td>${esc(t.tgltrans)}</td><td>${esc(t.nama_pelanggan||t.kodepelanggan||'-')}</td><td>${rp(t.total)}</td><td>${esc(t.status)}</td><td><button type="button" class="btn2" onclick="bukaTransaksiIdx(${i})">Ubah status</button> <button type="button" class="btn2 danger" onclick="hapusTransaksiIdx(${i})">Hapus transaksi</button></td></tr>`).join('')
+    :'<tr><td colspan="6">Tidak ada transaksi pada filter ini.</td></tr>')
+  +'</table></div>'
+  +'<div class="pager">'
+  +`<button type="button" class="btn2" onclick="muatTrx(${page-1})"${page<=1?' disabled':''}>‹ Sebelumnya</button>`
+  +'<span>Halaman '+page+' dari '+tp+'</span>'
+  +`<button type="button" class="btn2" onclick="muatTrx(${page+1})"${page>=tp?' disabled':''}>Berikutnya ›</button>`
+  +`<label>Baris <select id="trx_per" onchange="ubahFilterTrx()">${[25,50,100].map(n=>`<option value="${n}"${n===per?' selected':''}>${n}</option>`).join('')}</select></label>`
+  +'</div>';
+ // renderTrxDaftar hanya mengganti isi #trxBox, jadi kontrol filter (di luar
+ // #trxBox) tidak ikut ter-render ulang dan fokus/ketikan di kotak cari aman.
 }
 let _trxDetail=null;
 function bukaTransaksiIdx(i){

@@ -80,7 +80,7 @@ globalThis.fetch = async function (u, opts) {
 (async function () {
   __fetchCalls = [];
   await dash();
-  let h = reg('#page').innerHTML;
+  let h = reg('#page').innerHTML + reg('#trxBox').innerHTML;
   check('dashboard: tombol Ubah status ada (index)', h.includes('bukaTransaksiIdx(0)'), h.slice(0, 300));
   check('dashboard: tidak ada notrans di inline JS', !h.includes("bukaTransaksi('" + __trxDetail.notrans), h.slice(0, 300));
   check('dashboard: status BELUM tampil', h.includes('BELUM'), h.slice(0, 300));

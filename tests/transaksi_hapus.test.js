@@ -76,7 +76,7 @@ function delCallsFn() { return __fetchCalls.filter(c => c.opts && c.opts.method 
   // 0. Dashboard: tombol Hapus ada di daftar, sebelah Ubah status
   __fetchCalls = [];
   await dash();
-  let h = reg('#page').innerHTML;
+  let h = reg('#page').innerHTML + reg('#trxBox').innerHTML;
   check('dasbor: tombol Hapus transaksi ada di daftar', h.includes('hapusTransaksiIdx(0)') && h.includes('Hapus transaksi'), h.slice(0, 600));
   check('dasbor: tombol Ubah status tetap ada', h.includes('bukaTransaksiIdx(0)'), h.slice(0, 600));
 

@@ -50,7 +50,7 @@ code = code.replace(/setInterval\([^;]*;/, '');
 
 const doc = new FakeDocument();
 const els = {};
-['page', 'msg', 'jam'].forEach((id) => { els[id] = doc.register(new FakeEl('div', id)); });
+['page', 'msg', 'jam', 'trxBox'].forEach((id) => { els[id] = doc.register(new FakeEl('div', id)); });
 global.document = doc;
 global.window = global;
 global.setTimeout = (fn) => 0;
@@ -86,13 +86,13 @@ const testCode = `
   return (async function(){
     check('fungsi dash() ada', typeof dash === 'function');
     await dash();
-    var pageHtml = document.querySelector('#page').innerHTML;
+    var pageHtml = document.querySelector('#page').innerHTML + document.querySelector('#trxBox').innerHTML;
     check('kartu Piutang belum lunas TIDAK tampil', !pageHtml.includes('Piutang belum lunas'), 'teks piutang masih ada di dashboard');
     check('kartu Transaksi hari ini tetap tampil', pageHtml.includes('Transaksi hari ini'));
     check('kartu Omzet hari ini tetap tampil', pageHtml.includes('Omzet hari ini'));
     check('kartu Total barang tetap tampil', pageHtml.includes('Total barang'));
     check('kartu Total pelanggan tetap tampil', pageHtml.includes('Total pelanggan'));
-    check('tabel Transaksi terakhir tetap tampil', pageHtml.includes('Transaksi terakhir') && pageHtml.includes('TJ2612-00033'));
+    check('tabel Daftar Transaksi tetap tampil', pageHtml.includes('Daftar Transaksi') && pageHtml.includes('TJ2612-00033'));
     if (failures.length) { console.log('\\\\n' + failures.length + ' tes GAGAL'); process.exit(1); }
     console.log('\\\\nSEMUA TES DASHBOARD LULUS');
   })();

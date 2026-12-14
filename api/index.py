@@ -278,7 +278,10 @@ def handle(method, path, query_string="", body=None):
                           "supabase_url_set": bool(os.environ.get("SUPABASE_URL"))})
 
         if parsed_path == "/api/dashboard" and method == "GET":
-            return _json(dashboard(db))
+            _res = dashboard(db, qs)
+            if isinstance(_res, tuple):
+                return _json(_res[0], _res[1])
+            return _json(_res)
 
         if parsed_path == "/api/barang" and method == "GET":
             return _json(list_barang(db, qs))
@@ -344,16 +347,129 @@ def _today():
     return date.today().isoformat()
 
 
-def dashboard(db):
+_BULAN_RE = re.compile(r"^(?!0000)\d{4}-(0[1-9]|1[0-2])$")
+_SORT_TRX = ("baru", "lama", "status")
+_STATUS_TRX = ("SEMUA", "BELUM", "SELESAI")
+
+
+def _rentang_bulan(bulan):
+    """'2026-12' -> ('2026-12-01', '2026-12-31'). tgltrans bertipe teks YYYY-MM-DD.
+
+    Tahun 9999-12 tidak dihitung dari tanggal murni (tahun 10000 di luar
+    jangkauan datetime.date), tapi cukup dibatasi '9999-12-31'.
+    """
+    y, m = int(bulan[:4]), int(bulan[5:7])
+    awal = bulan + "-01"
+    if y == 9999 and m == 12:
+        return awal, "9999-12-31"
+    if m == 12:
+        _next = date(y + 1, 1, 1)
+    else:
+        _next = date(y, m + 1, 1)
+    _akhir = date.fromordinal(_next.toordinal() - 1)
+    return awal, _akhir.isoformat()
+
+
+def dashboard(db, qs=None):
+    """KPI + daftar transaksi (per bulan, filter status, cari, halaman).
+
+    Query string opsional:
+      bulan     : YYYY-MM (default bulan berjalan)
+      status    : SEMUA (default) | BELUM | SELESAI
+      q         : cari di no trans / kode & nama pelanggan / nama pesanan
+      sort      : baru (default) | lama | status (BELUM dulu)
+      page      : 1..N (default 1)
+      per_page  : 1..200 (default 25)
+      hanya_trx : '1' -> lewati query KPI (dipakai refresh daftar saja)
+    """
+    qs = qs or {}
     today = _today()
+
     def satu(sql, args=(), key="n", alt="s"):
         r = db.fetchone(sql, args) or {}
         return r.get(key, r.get(alt, 0))
+
+    bulan = (jmul(qs, "bulan", "") or "").strip()
+    if not bulan:
+        bulan = today[:7]
+    if not _BULAN_RE.match(bulan):
+        return {"error": "bulan harus format YYYY-MM"}, 400
+
+    status = ((jmul(qs, "status", "") or "SEMUA").strip() or "SEMUA").upper()
+    if status not in _STATUS_TRX:
+        return {"error": "status harus SEMUA/BELUM/SELESAI"}, 400
+
+    sort = ((jmul(qs, "sort", "") or "baru").strip() or "baru").lower()
+    if sort not in _SORT_TRX:
+        return {"error": "sort harus baru/lama/status"}, 400
+
+    # Wildcard LIKE dibuang supaya '%'/'_' tidak jadi pola pencarian liar.
+    q = (jmul(qs, "q", "") or "").strip().replace("%", "").replace("_", "")
+    hanya_trx = str(jmul(qs, "hanya_trx", "") or "").strip().lower() in ("1", "true", "yes")
+
+    try:
+        page = max(1, int(jmul(qs, "page", "1") or 1))
+    except Exception:
+        page = 1
+    try:
+        per_page = int(jmul(qs, "per_page", "25") or 25)
+    except Exception:
+        per_page = 25
+    per_page = min(200, max(1, per_page))
+
+    d1, d2 = _rentang_bulan(bulan)
+    where = ["t.tgltrans >= ?", "t.tgltrans <= ?"]
+    args = [d1, d2]
+    if status != "SEMUA":
+        where.append("UPPER(COALESCE(t.status,'')) = ?")
+        args.append(status)
+    if q:
+        like = "%" + q.upper() + "%"
+        where.append(
+            "(UPPER(COALESCE(t.notrans,'')) LIKE ?"
+            " OR UPPER(COALESCE(t.kodepelanggan,'')) LIKE ?"
+            " OR UPPER(COALESCE(p.nama,'')) LIKE ?"
+            " OR EXISTS(SELECT 1 FROM transaksi_detil d WHERE d.notrans=t.notrans"
+            "           AND UPPER(COALESCE(d.namapesanan,'')) LIKE ?))")
+        args.extend([like, like, like, like])
+    wsql = " WHERE " + " AND ".join(where)
+
+    total = int((db.fetchone(
+        "SELECT COUNT(*) n FROM transaksi t "
+        "LEFT JOIN md_pelanggan p ON p.kode=t.kodepelanggan" + wsql, tuple(args)) or {}).get("n") or 0)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    page = min(page, total_pages)
+    offset = (page - 1) * per_page
+
+    if sort == "lama":
+        order = "t.tgltrans ASC, t.notrans ASC"
+    elif sort == "status":
+        order = ("CASE WHEN UPPER(COALESCE(t.status,''))='BELUM' THEN 0 ELSE 1 END, "
+                 "t.tgltrans DESC, t.notrans DESC")
+    else:
+        order = "t.tgltrans DESC, t.notrans DESC"
+
     terakhir = db.fetchall(
         "SELECT t.notrans,t.tgltrans,t.total,t.status,t.kodepelanggan,p.nama AS nama_pelanggan "
-        "FROM transaksi t LEFT JOIN md_pelanggan p ON p.kode=t.kodepelanggan "
-        "ORDER BY t.tgltrans DESC, t.notrans DESC LIMIT 10")
-    return {
+        "FROM transaksi t LEFT JOIN md_pelanggan p ON p.kode=t.kodepelanggan" + wsql +
+        " ORDER BY " + order + " LIMIT ? OFFSET ?",
+        tuple(args) + (per_page, offset))
+
+    hasil = {
+        "terakhir": terakhir,
+        "trx_total": total,
+        "trx_page": page,
+        "trx_per_page": per_page,
+        "trx_total_pages": total_pages,
+        "trx_bulan": bulan,
+        "trx_status": status,
+        "trx_q": q,
+        "trx_sort": sort,
+    }
+    if hanya_trx:
+        return hasil
+
+    hasil.update({
         # Dashboard: omzet hanya penjualan (JUAL), bukan order.
         "trans_hari_ini": satu("SELECT COUNT(*) n FROM transaksi WHERE tgltrans=? AND jns='JUAL'", (today,)),
         "omzet_hari_ini": satu("SELECT COALESCE(SUM(total),0) s FROM transaksi WHERE tgltrans=? AND jns='JUAL'", (today,), alt="s"),
@@ -361,8 +477,8 @@ def dashboard(db):
         "total_pelanggan": satu("SELECT COUNT(*) n FROM md_pelanggan"),
         "piutang": satu("SELECT COALESCE(SUM(sisa),0) s FROM tr_kartu_piutang WHERE status<>'LUNAS'", alt="s"),
         "piutang_count": satu("SELECT COUNT(*) n FROM tr_kartu_piutang WHERE status<>'LUNAS'"),
-        "terakhir": terakhir,
-    }
+    })
+    return hasil
 
 
 def list_barang(db, qs=None):
