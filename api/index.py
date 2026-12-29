@@ -563,7 +563,7 @@ def list_pelanggan(db, qs=None):
         rows.sort(key=lambda r: (str((r or {}).get("nama") or "").upper(),
                                  str((r or {}).get("kode") or "").upper()),
                   reverse=(arah_sql == "DESC"))
-    return rows[:500]
+    return rows
 
 
 def get_transaksi(db, qs):
