@@ -781,6 +781,7 @@ async function laporan(){
  const d=await apiGet('/api/laporan'+(qs?'?'+qs:''));
  const bulan=(d.per_bulan||[]);
  const perB=(d.per_barang||[]);
+ const belum=(d.belum_dibayar||[]);
  const ring=d.ringkasan||{};
  const kels=(d.kelompok||[]);
  const tglNow=new Date().toISOString().slice(0,10);
@@ -790,7 +791,7 @@ async function laporan(){
  const sumBul=(bulan||[]).reduce((a,x)=>a+(x.total||0),0);
  const sumHar=(d.per_hari||[]).reduce((a,x)=>a+(x.omzet||0),0);
  $('#page').innerHTML='<div class="card print-area"><h3>Laporan Keuangan</h3>'
- +'<p class="mut">Rumus: <b>Total = Penjualan Barang + Jasa Desain + Biaya Lain − Diskon</b>. Kolom Selisih harus Rp 0. Hanya penjualan (JUAL) yang dihitung — order tidak masuk omzet.</p>'
+ +'<p class="mut">Rumus: <b>Total = Penjualan Barang + Jasa Desain + Biaya Lain − Diskon</b>. Kolom Selisih harus Rp 0. Hanya penjualan (JUAL) yang dihitung — order tidak masuk omzet. Total omzet hanya menghitung transaksi <b>sudah dibayar / selesai</b>; produk <b>belum dibayar</b> tidak masuk omzet dan dilaporkan terpisah di seksi "Belum Dibayar".</p>'
  // --- Setting filter ---
  +'<h4 class="sec">Pengaturan laporan</h4><div class="g12">'
  +'<div class="field c3"><label>Dari tanggal</label><input type="date" id="lap_dari" value="'+esc(_lapF.dari||'')+'"></div>'
@@ -831,6 +832,12 @@ async function laporan(){
  +'<div class="tblwrap"><table><tr><th>Kelompok</th><th>Transaksi</th><th>Penjualan Barang</th><th>Jasa</th><th>Biaya Lain</th><th>Diskon</th><th>Total</th><th>Selisih</th></tr>'
  +((d.per_kel_harian||[]).length?_rowsKel(d.per_kel_harian,'tgl'):'<tr><td colspan="8">Tidak ada data.</td></tr>')
  +'</table></div></div>')
+ // --- Belum dibayar (TERPISAH dari omzet) ---
+ +'<div class="card print-area"><h3>Belum Dibayar (TIDAK termasuk omzet)</h3>'
+ +'<p class="mut">Produk di bawah ini statusnya belum lunas sehingga tidak masuk total omzet, tetapi tetap dilaporkan terpisah berikut nama produk dan nominalnya.</p>'
+ +'<table><tr><th>Kode Barang</th><th>Nama Barang / Produk</th><th>Transaksi</th><th>Qty</th><th>Nominal (Rp)</th></tr>'
+ +(belum.length?belum.map(x=>`<tr><td>${esc(x.kodebarang)}</td><td>${esc(x.namabarang||x.kodebarang)}</td><td>${x.jml_transaksi}</td><td>${x.qty}</td><td>${rp(x.nominal)}</td></tr>`).join(''):'<tr><td colspan="5">Tidak ada produk belum dibayar.</td></tr>')
+ +'</table></div>'
  // --- Per barang & terlaris ---
  +'<div class="card print-area"><h3>Pendapatan per Barang (barang saja, tanpa jasa desain)</h3>'
  +'<table><tr><th>Kode Barang</th><th>Nama Barang</th><th>Transaksi</th><th>Qty Terjual</th><th>Total Pendapatan Barang</th></tr>'
@@ -917,6 +924,9 @@ async function exportLaporanExcel(){
    const b=(d.bayar_per_bulan||[]).find(y=>y.bulan===x.bulan)||{selesai_jml:0,selesai_nominal:0,belum_jml:0,belum_nominal:0};
    return [x.bulan,b.selesai_jml||0,b.selesai_nominal||0,b.belum_jml||0,b.belum_nominal||0];
   }));
+ // 9) Belum dibayar (TERPISAH — tidak masuk omzet)
+ section('Belum Dibayar (TIDAK termasuk omzet)',['Kode Barang','Nama Barang / Produk','Transaksi','Qty','Nominal (Rp)'],['txt','txt','num','num','rp'],
+  (d.belum_dibayar||[]).map(x=>[x.kodebarang,x.namabarang||x.kodebarang,x.jml_transaksi,x.qty,x.nominal]));
  const allWidths=[110,190,300,170,150,120,160,110,150,90,110,80];
  const xml='<?xml version="1.0" encoding="UTF-8"?>'
   +'<?mso-application progid="Excel.Sheet"?>'

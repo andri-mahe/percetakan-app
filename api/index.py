@@ -620,6 +620,12 @@ def laporan(db, qs=None):
     if sampai:
         conds.append("tgltrans <= ?"); params.append(sampai)
     W = " AND ".join(conds)
+    # Permintaan admin (2026-12-30): total omzet = transaksi SUDAH DIBAYAR
+    # (status SELESAI) saja. Transaksi BELUM dibayar TIDAK masuk angka omzet
+    # mana pun (per hari/bulan/kelompok, per barang, terlaris, ringkasan);
+    # ia dilaporkan terpisah di seksi 'belum_dibayar' (nama produk + nominal).
+    W_PAID = W + " AND status = 'SELESAI'"
+    W_UNPAID = W + " AND (status IS NULL OR status <> 'SELESAI')"
     # Kondisi kelompok hanya untuk query detil (join md_barang).
     # Kode '0' adalah nilai lama DB lokal (kolom integer) = tanpa kelompok.
     kel_cond, kel_params = "", []
@@ -636,7 +642,7 @@ def laporan(db, qs=None):
         "COALESCE(SUM(jasadesain),0) jasa, "
         "COALESCE(SUM(biayalain),0) biaya_lain, "
         "COALESCE(SUM(diskon),0) diskon "
-        f"FROM transaksi WHERE {W} GROUP BY tgltrans ORDER BY tgltrans {D} LIMIT 366",
+        f"FROM transaksi WHERE {W_PAID} GROUP BY tgltrans ORDER BY tgltrans {D} LIMIT 366",
         tuple(params))
     detil_hari = {}
     for r in db.fetchall(
@@ -645,7 +651,7 @@ def laporan(db, qs=None):
             "COALESCE(SUM(t.diskon),0) AS disk_h "
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
             "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-            f"WHERE t.{W}{kel_cond} "
+            f"WHERE t.{W_PAID}{kel_cond} "
             "GROUP BY t.tgltrans",
             tuple(params + kel_params)):
         detil_hari[r["tgl"]] = {
@@ -677,7 +683,7 @@ def laporan(db, qs=None):
         "COALESCE(SUM(jasadesain),0) jasa, "
         "COALESCE(SUM(biayalain),0) biaya_lain, "
         "COALESCE(SUM(diskon),0) diskon "
-        f"FROM transaksi WHERE {W} GROUP BY substr(tgltrans,1,7) ORDER BY bulan {D} LIMIT 24",
+        f"FROM transaksi WHERE {W_PAID} GROUP BY substr(tgltrans,1,7) ORDER BY bulan {D} LIMIT 24",
         tuple(params))
     detil_bulan = {}
     for r in db.fetchall(
@@ -686,7 +692,7 @@ def laporan(db, qs=None):
             "COALESCE(SUM(t.diskon),0) AS disk_h "
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
             "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-            f"WHERE t.{W}{kel_cond} "
+            f"WHERE t.{W_PAID}{kel_cond} "
             "GROUP BY substr(t.tgltrans,1,7)",
             tuple(params + kel_params)):
         detil_bulan[r["bulan"]] = {
@@ -735,7 +741,7 @@ def laporan(db, qs=None):
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
             "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
             "LEFT JOIN md_kelompok k ON k.kode=b.kodekelompok "
-            f"WHERE t.{W}{kel_cond} "
+            f"WHERE t.{W_PAID}{kel_cond} "
             f"GROUP BY {group_expr}, {KEL_EXPR} "
             f"ORDER BY {date_alias} {D}, barang DESC",
             tuple(params + kel_params))
@@ -749,7 +755,7 @@ def laporan(db, qs=None):
                 "SUM(t.jasadesain) AS jasa, SUM(t.biayalain) AS lain, SUM(t.diskon) AS disk "
                 "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
                 "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-                f"WHERE t.{W}{kel_cond} "
+                f"WHERE t.{W_PAID}{kel_cond} "
                 f"GROUP BY {group_expr}, {KEL_EXPR}",
                 tuple(params + kel_params)):
             hdr[(r[date_alias], r["kodekelompok"])] = (
@@ -763,7 +769,7 @@ def laporan(db, qs=None):
                 "COALESCE(SUM(d.jmljual),0) AS qty, COALESCE(SUM(d.subtotal),0) AS subtotal, COUNT(*) AS jml "
                 "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
                 "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-                f"WHERE t.{W}{kel_cond} "
+                f"WHERE t.{W_PAID}{kel_cond} "
                 f"GROUP BY {group_expr}, {KEL_EXPR}, d.kodebarang "
                 f"ORDER BY subtotal DESC",
                 tuple(params + kel_params)):
@@ -799,7 +805,7 @@ def laporan(db, qs=None):
     ter = db.fetchall(
         "SELECT d.kodebarang, b.nama AS namabarang, COALESCE(SUM(d.jmljual),0) qty, COALESCE(SUM(d.subtotal),0) nilai "
         "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{W}{kel_cond} "
+        f"WHERE t.{W_PAID}{kel_cond} "
         "GROUP BY d.kodebarang, b.nama ORDER BY qty DESC LIMIT 20",
         tuple(params + kel_params))
     # Pendapatan per barang (penjualan saja, dikelompokkan per kode barang).
@@ -808,7 +814,7 @@ def laporan(db, qs=None):
         "COUNT(*) AS jml_transaksi, COALESCE(SUM(d.jmljual),0) AS qty, "
         "COALESCE(SUM(d.subtotal),0) AS pendapatan_barang "
         "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{W}{kel_cond} "
+        f"WHERE t.{W_PAID}{kel_cond} "
         "GROUP BY d.kodebarang ORDER BY pendapatan_barang DESC",
         tuple(params + kel_params))
     total_jasa = float(db.fetchone(
@@ -858,8 +864,27 @@ def laporan(db, qs=None):
     total_barang_all = float(db.fetchone(
         "SELECT COALESCE(SUM(d.subtotal),0) s FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
         "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{W}{kel_cond}",
+        f"WHERE t.{W_PAID}{kel_cond}",
         tuple(params + kel_params))["s"] or 0)
+    # Belum dibayar: daftar produk (detil transaksi belum lunas) beserta nama
+    # produk dan nominal, untuk ditampilkan TERPISAH dari omzet (belum masuk
+    # omzet) tetapi tetap ada dalam laporan & export Excel.
+    belum_dibayar = []
+    if not kel_q:
+        for r in db.fetchall(
+                "SELECT d.kodebarang, COALESCE(MAX(b.nama), MAX(d.namapesanan), d.kodebarang) AS namabarang, "
+                "COALESCE(SUM(d.subtotal),0) AS nominal, COUNT(*) AS jml_transaksi, "
+                "COALESCE(SUM(d.jmljual),0) AS qty "
+                "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
+                f"LEFT JOIN md_barang b ON b.kode=d.kodebarang "
+                f"WHERE t.{W_UNPAID}{kel_cond} "
+                "GROUP BY d.kodebarang ORDER BY nominal DESC",
+                tuple(params + kel_params)):
+            belum_dibayar.append({
+                "kodebarang": r["kodebarang"], "namabarang": r["namabarang"],
+                "nominal": float(r["nominal"] or 0), "jml_transaksi": int(r["jml_transaksi"] or 0),
+                "qty": float(r["qty"] or 0),
+            })
     ringkasan = {
         "pendapatan_barang": total_barang_all,
         "jasa_desain": total_jasa,
@@ -875,6 +900,7 @@ def laporan(db, qs=None):
             "per_barang": per_barang, "ringkasan": ringkasan, "bayar": _bayar,
             "bayar_per_bulan": _bayar_per_bulan,
             "per_kel_harian": per_kel_harian, "per_kel_bulanan": per_kel_bulanan,
+            "belum_dibayar": belum_dibayar,
             "kelompok": daftar_kelompok}
 
 
