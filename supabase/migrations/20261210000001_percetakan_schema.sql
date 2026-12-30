@@ -105,7 +105,8 @@ create table if not exists transaksi (
   status text not null default 'SELESAI',
   tglorder text not null default '',
   tglestimasi text not null default '',
-  sumber text not null default ''
+  sumber text not null default '',
+  tglbayar text not null default ''
 );
 -- DB yang sudah terbuat sebelum kolom ini ada (CREATE IF NOT EXISTS tidak
 -- menambah kolom ke tabel lama) — pastikan uangmuka selalu ada.

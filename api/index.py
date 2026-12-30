@@ -53,7 +53,7 @@ CREATE TABLE IF NOT EXISTS transaksi(
   diskon REAL DEFAULT 0, total REAL DEFAULT 0, bayar REAL DEFAULT 0,
   uangmuka REAL DEFAULT 0,
   kembalian REAL DEFAULT 0, status TEXT DEFAULT 'SELESAI', tglorder TEXT DEFAULT '', tglestimasi TEXT DEFAULT '',
-  sumber TEXT DEFAULT '');
+  sumber TEXT DEFAULT '', tglbayar TEXT DEFAULT '');
 CREATE TABLE IF NOT EXISTS transaksi_detil(
   id INTEGER PRIMARY KEY AUTOINCREMENT, notrans TEXT, kodebarang TEXT,
   namapesanan TEXT DEFAULT '', satuanjual TEXT, jmljual REAL DEFAULT 0,
@@ -97,6 +97,15 @@ class DB:
             if _cols and "sumber" not in _cols:
                 self.conn.execute(
                     "ALTER TABLE transaksi ADD COLUMN sumber TEXT DEFAULT ''")
+            if _cols and "tglbayar" not in _cols:
+                self.conn.execute(
+                    "ALTER TABLE transaksi ADD COLUMN tglbayar TEXT DEFAULT ''")
+                # Transaksi lama yang sudah lunas: tanggal bayar diisi dengan
+                # tanggal transaksinya (asumsi bayar = saat transaksi dibuat),
+                # supaya omzet basis kas tidak hilang untuk data historis.
+                self.conn.execute(
+                    "UPDATE transaksi SET tglbayar=tgltrans "
+                    "WHERE (tglbayar IS NULL OR tglbayar='') AND status='SELESAI'")
             self.conn.commit()
             self._seed_sqlite()
 
@@ -613,12 +622,24 @@ def laporan(db, qs=None):
     if dari and sampai and sampai < dari:
         dari, sampai = sampai, dari
     # Kondisi WHERE dasar (selalu hanya JUAL).
+    #
+    # TANGGAL ACUAN LAPORAN = TANGGAL PEMBAYARAN (basis kas), bukan tanggal
+    # order:
+    #   - transaksi SUDAH DIBAYAR (status SELESAI) difilter & dikelompokkan
+    #     oleh tglbayar (tanggal pelunasan). Order 15-Desember yang dibayar
+    #     10-Januari masuk omzet JANUARI, bukan Desember.
+    #   - Jika tglbayar kosong (data lama sebelum kolom ini ada) fallback ke
+    #     tgltrans supaya omzet historis tidak hilang.
+    #   - transaksi BELUM dibayar tidak punya tanggal bayar, tanggal acuan-nya
+    #     = tgltrans (tanggal order); ia TIDAK masuk omzet, hanya muncul di
+    #     seksi 'belum_dibayar' yang terpisah (nama produk + nominal).
+    TGL_EFF = "COALESCE(NULLIF(tglbayar,''), tgltrans)"
     conds = ["jns = 'JUAL'"]
     params = []
     if dari:
-        conds.append("tgltrans >= ?"); params.append(dari)
+        conds.append(f"{TGL_EFF} >= ?"); params.append(dari)
     if sampai:
-        conds.append("tgltrans <= ?"); params.append(sampai)
+        conds.append(f"{TGL_EFF} <= ?"); params.append(sampai)
     W = " AND ".join(conds)
     # Permintaan admin (2026-12-30): total omzet = transaksi SUDAH DIBAYAR
     # (status SELESAI) saja. Transaksi BELUM dibayar TIDAK masuk angka omzet
@@ -637,22 +658,22 @@ def laporan(db, qs=None):
     D = "DESC" if sort_q != "asc" else "ASC"
     # --- Per hari (gabungan): omzet header + jasa/lain/diskon + barang dari detil ---
     per = db.fetchall(
-        "SELECT tgltrans AS tgl, COUNT(*) jml, "
+        f"SELECT {TGL_EFF} AS tgl, COUNT(*) jml, "
         "COALESCE(SUM(total),0) omzet, "
         "COALESCE(SUM(jasadesain),0) jasa, "
         "COALESCE(SUM(biayalain),0) biaya_lain, "
         "COALESCE(SUM(diskon),0) diskon "
-        f"FROM transaksi WHERE {W_PAID} GROUP BY tgltrans ORDER BY tgltrans {D} LIMIT 366",
+        f"FROM transaksi WHERE {W_PAID} GROUP BY tgl ORDER BY tgl {D} LIMIT 366",
         tuple(params))
     detil_hari = {}
     for r in db.fetchall(
-            "SELECT t.tgltrans AS tgl, COALESCE(SUM(d.subtotal),0) AS barang, "
+            f"SELECT {TGL_EFF} AS tgl, COALESCE(SUM(d.subtotal),0) AS barang, "
             "COALESCE(SUM(t.jasadesain),0) AS jasa_h, COALESCE(SUM(t.biayalain),0) AS lain_h, "
             "COALESCE(SUM(t.diskon),0) AS disk_h "
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
             "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-            f"WHERE t.{W_PAID}{kel_cond} "
-            "GROUP BY t.tgltrans",
+            f"WHERE {W_PAID}{kel_cond} "
+            "GROUP BY tgl",
             tuple(params + kel_params)):
         detil_hari[r["tgl"]] = {
             "barang": float(r["barang"] or 0),
@@ -678,22 +699,22 @@ def laporan(db, qs=None):
         del r["_hitung"]
     # Rincian BULANAN yang bisa diaudit (ini yang dulu tidak ada -> terlihat selisih).
     bulan_rows = db.fetchall(
-        "SELECT substr(tgltrans,1,7) AS bulan, COUNT(*) jml, "
+        f"SELECT substr({TGL_EFF},1,7) AS bulan, COUNT(*) jml, "
         "COALESCE(SUM(total),0) total, "
         "COALESCE(SUM(jasadesain),0) jasa, "
         "COALESCE(SUM(biayalain),0) biaya_lain, "
         "COALESCE(SUM(diskon),0) diskon "
-        f"FROM transaksi WHERE {W_PAID} GROUP BY substr(tgltrans,1,7) ORDER BY bulan {D} LIMIT 24",
+        f"FROM transaksi WHERE {W_PAID} GROUP BY bulan ORDER BY bulan {D} LIMIT 24",
         tuple(params))
     detil_bulan = {}
     for r in db.fetchall(
-            "SELECT substr(t.tgltrans,1,7) AS bulan, COALESCE(SUM(d.subtotal),0) AS barang, "
+            f"SELECT substr({TGL_EFF},1,7) AS bulan, COALESCE(SUM(d.subtotal),0) AS barang, "
             "COALESCE(SUM(t.jasadesain),0) AS jasa_h, COALESCE(SUM(t.biayalain),0) AS lain_h, "
             "COALESCE(SUM(t.diskon),0) AS disk_h "
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
             "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-            f"WHERE t.{W_PAID}{kel_cond} "
-            "GROUP BY substr(t.tgltrans,1,7)",
+            f"WHERE {W_PAID}{kel_cond} "
+            "GROUP BY bulan",
             tuple(params + kel_params)):
         detil_bulan[r["bulan"]] = {
             "barang": float(r["barang"] or 0),
@@ -741,7 +762,7 @@ def laporan(db, qs=None):
             "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
             "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
             "LEFT JOIN md_kelompok k ON k.kode=b.kodekelompok "
-            f"WHERE t.{W_PAID}{kel_cond} "
+            f"WHERE {W_PAID}{kel_cond} "
             f"GROUP BY {group_expr}, {KEL_EXPR} "
             f"ORDER BY {date_alias} {D}, barang DESC",
             tuple(params + kel_params))
@@ -755,7 +776,7 @@ def laporan(db, qs=None):
                 "SUM(t.jasadesain) AS jasa, SUM(t.biayalain) AS lain, SUM(t.diskon) AS disk "
                 "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
                 "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-                f"WHERE t.{W_PAID}{kel_cond} "
+                f"WHERE {W_PAID}{kel_cond} "
                 f"GROUP BY {group_expr}, {KEL_EXPR}",
                 tuple(params + kel_params)):
             hdr[(r[date_alias], r["kodekelompok"])] = (
@@ -769,7 +790,7 @@ def laporan(db, qs=None):
                 "COALESCE(SUM(d.jmljual),0) AS qty, COALESCE(SUM(d.subtotal),0) AS subtotal, COUNT(*) AS jml "
                 "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
                 "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-                f"WHERE t.{W_PAID}{kel_cond} "
+                f"WHERE {W_PAID}{kel_cond} "
                 f"GROUP BY {group_expr}, {KEL_EXPR}, d.kodebarang "
                 f"ORDER BY subtotal DESC",
                 tuple(params + kel_params)):
@@ -796,8 +817,8 @@ def laporan(db, qs=None):
     if gabungan:
         per_kel_harian, per_kel_bulanan = [], []
     else:
-        per_kel_harian = _kel_rows("t.tgltrans", "tgl")
-        per_kel_bulanan = _kel_rows("substr(t.tgltrans,1,7)", "bulan")
+        per_kel_harian = _kel_rows(TGL_EFF, "tgl")
+        per_kel_bulanan = _kel_rows("substr(" + TGL_EFF + ",1,7)", "bulan")
     # --- Daftar kelompok untuk dropdown filter frontend ---
     daftar_kelompok = db.fetchall(
         "SELECT k.kode, k.nama FROM md_kelompok k ORDER BY k.kode")
@@ -805,7 +826,7 @@ def laporan(db, qs=None):
     ter = db.fetchall(
         "SELECT d.kodebarang, b.nama AS namabarang, COALESCE(SUM(d.jmljual),0) qty, COALESCE(SUM(d.subtotal),0) nilai "
         "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{W_PAID}{kel_cond} "
+        f"WHERE {W_PAID}{kel_cond} "
         "GROUP BY d.kodebarang, b.nama ORDER BY qty DESC LIMIT 20",
         tuple(params + kel_params))
     # Pendapatan per barang (penjualan saja, dikelompokkan per kode barang).
@@ -814,44 +835,43 @@ def laporan(db, qs=None):
         "COUNT(*) AS jml_transaksi, COALESCE(SUM(d.jmljual),0) AS qty, "
         "COALESCE(SUM(d.subtotal),0) AS pendapatan_barang "
         "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{W_PAID}{kel_cond} "
+        f"WHERE {W_PAID}{kel_cond} "
         "GROUP BY d.kodebarang ORDER BY pendapatan_barang DESC",
         tuple(params + kel_params))
     total_jasa = float(db.fetchone(
-        f"SELECT COALESCE(SUM(jasadesain),0) s FROM transaksi WHERE {W}"
+        f"SELECT COALESCE(SUM(jasadesain),0) s FROM transaksi WHERE {W_PAID}"
         if not kel_q else
         "SELECT COALESCE(SUM(t.jasadesain),0) s FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
         "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{W}{kel_cond}",
+        f"WHERE {W_PAID}{kel_cond}",
         tuple(params + kel_params))["s"] or 0)
     # Rekap bayar berdasarkan kolom status (SELESAI=sudah bayar/diambil,
     # selain itu termasuk BELUM). Hanya dihitung bila filter kelompok
     # kosong supaya tidak dobel: transaksi multi-kelompok ikut ke tiap
     # kelompoknya di tabel per-kelompok, tapi di sini satu transaksi =
     # satu hitungan terhadap grand total laporan yang sama.
+    # Basis kas: yang SELESAI dihitung menurut tanggal pembayaran,
+    # yang BELUM menurut tanggal order (tgltrans).
     _bayar = {"selesai_jml": 0, "selesai_nominal": 0.0, "belum_jml": 0, "belum_nominal": 0.0}
     _bayar_per_bulan = []
     if not kel_q:
-        for r in db.fetchall(
-                f"SELECT COUNT(*) jml, COALESCE(SUM(total),0) nom "
-                f"FROM transaksi WHERE {W} AND status=? GROUP BY status", (params + ["SELESAI"])):
-            _bayar["selesai_jml"] = int(r["jml"] or 0)
-            _bayar["selesai_nominal"] = float(r["nom"] or 0)
-        rb = db.fetchone(
-            f"SELECT COUNT(*) jml, COALESCE(SUM(total),0) nom FROM transaksi "
-            f"WHERE {W} AND (status IS NULL OR status<>?)",
-            tuple(params + ["SELESAI"])) or {}
+        r = db.fetchone(f"SELECT COUNT(*) jml, COALESCE(SUM(total),0) nom FROM transaksi WHERE {W_PAID}",
+                        tuple(params)) or {}
+        _bayar["selesai_jml"] = int(r.get("jml") or 0)
+        _bayar["selesai_nominal"] = float(r.get("nom") or 0)
+        rb = db.fetchone(f"SELECT COUNT(*) jml, COALESCE(SUM(total),0) nom FROM transaksi WHERE {W_UNPAID}",
+                         tuple(params)) or {}
         _bayar["belum_jml"] = int(rb.get("jml") or 0)
         _bayar["belum_nominal"] = float(rb.get("nom") or 0)
         _bb = {}
         for r in db.fetchall(
-                f"SELECT substr(tgltrans,1,7) bulan, "
-                f"SUM(CASE WHEN status=? THEN 1 ELSE 0 END) selesai_jml, "
-                f"SUM(CASE WHEN status=? THEN total ELSE 0 END) selesai_nominal, "
-                f"SUM(CASE WHEN status IS NULL OR status<>? THEN 1 ELSE 0 END) belum_jml, "
-                f"SUM(CASE WHEN status IS NULL OR status<>? THEN total ELSE 0 END) belum_nominal "
-                f"FROM transaksi WHERE {W} GROUP BY substr(tgltrans,1,7)",
-                tuple(["SELESAI"] * 4 + list(params))):
+                f"SELECT substr({TGL_EFF},1,7) bulan, "
+                f"SUM(CASE WHEN status='SELESAI' THEN 1 ELSE 0 END) selesai_jml, "
+                f"SUM(CASE WHEN status='SELESAI' THEN total ELSE 0 END) selesai_nominal, "
+                f"SUM(CASE WHEN status IS NULL OR status<>'SELESAI' THEN 1 ELSE 0 END) belum_jml, "
+                f"SUM(CASE WHEN status IS NULL OR status<>'SELESAI' THEN total ELSE 0 END) belum_nominal "
+                f"FROM transaksi WHERE {W} GROUP BY substr({TGL_EFF},1,7)",
+                tuple(params)):
             _bulan = r["bulan"] or ""
             _bb[_bulan] = {
                 "bulan": _bulan,
@@ -864,7 +884,7 @@ def laporan(db, qs=None):
     total_barang_all = float(db.fetchone(
         "SELECT COALESCE(SUM(d.subtotal),0) s FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
         "LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-        f"WHERE t.{W_PAID}{kel_cond}",
+        f"WHERE {W_PAID}{kel_cond}",
         tuple(params + kel_params))["s"] or 0)
     # Belum dibayar: daftar produk (detil transaksi belum lunas) beserta nama
     # produk dan nominal, untuk ditampilkan TERPISAH dari omzet (belum masuk
@@ -877,7 +897,7 @@ def laporan(db, qs=None):
                 "COALESCE(SUM(d.jmljual),0) AS qty "
                 "FROM transaksi_detil d JOIN transaksi t ON t.notrans=d.notrans "
                 f"LEFT JOIN md_barang b ON b.kode=d.kodebarang "
-                f"WHERE t.{W_UNPAID}{kel_cond} "
+                f"WHERE {W_UNPAID}{kel_cond} "
                 "GROUP BY d.kodebarang ORDER BY nominal DESC",
                 tuple(params + kel_params)):
             belum_dibayar.append({
@@ -1065,8 +1085,20 @@ def post_transaksi_status(db, body):
     row = db.fetchone("SELECT status FROM transaksi WHERE notrans=?", (notrans,))
     if not row:
         return _json({"error": "transaksi tidak ditemukan"}, 404)
-    db.execute("UPDATE transaksi SET status=? WHERE notrans=?", (status, notrans))
-    db.execute(*log_stmt(f"Ubah status {notrans}: {row.get('status')} -> {status}"))
+    old_status = row.get("status")
+    # Tanggal bayar (basis kas):
+    #   - transisi ke SELESAI -> tglbayar = hari ini (pelunasan terjadi sekarang)
+    #   - transisi ke BELUM -> tglbayar = '' (tidak lagi lunas)
+    #   - lainnya (SELESAI->SELESAI) -> pertahankan tglbayar yang ada
+    db.execute(
+        "UPDATE transaksi SET status=?, "
+        "tglbayar = CASE "
+        "  WHEN ?='SELESAI' AND ?<>'SELESAI' THEN ? "
+        "  WHEN ?='BELUM' AND ?='SELESAI' THEN '' "
+        "  ELSE tglbayar END "
+        "WHERE notrans=?",
+        (status, status, old_status, _today(), status, old_status, notrans))
+    db.execute(*log_stmt(f"Ubah status {notrans}: {old_status} -> {status}"))
     db.commit()
     return _json({"ok": True, "notrans": notrans, "status": status})
 
@@ -1128,14 +1160,18 @@ def post_transaksi(db, body):
     if _status not in ("BELUM", "SELESAI"):
         return _json({"error": "status harus BELUM atau SELESAI"}, 400)
 
+    # Tanggal pembayaran (basis kas): status SELESAI pada saat dibuat
+    # berarti pelunasan terjadi sekarang -> isi tglbayar. BELUM -> kosong.
+    _tglbayar = today if _status == "SELESAI" else ""
+
     stmts: list[tuple[str, tuple]] = [(
-        "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,uangmuka,kembalian,status,tglorder,tglestimasi,sumber) "
-        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO transaksi(notrans,tgltrans,jns,kodepelanggan,kodekaryawan,kodesales,catatan,jasadesain,biayalain,diskon,total,bayar,uangmuka,kembalian,status,tglorder,tglestimasi,sumber,tglbayar) "
+        "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
         (notrans, body.get("tgltrans") or today, body.get("jns", "JUAL"),
          body.get("kodepelanggan", ""), body.get("kodekaryawan", "K001"),
          body.get("kodesales", ""), body.get("catatan", ""), jasa, lain, disk, total,
          _by, _um, _kembali, _status,
-         body.get("tglorder", ""), body.get("tglestimasi", ""), "KASIR"),
+         body.get("tglorder", ""), body.get("tglestimasi", ""), "KASIR", _tglbayar),
     )]
     for (_kb, _np, _sj, _jml, _pj, _lb, _hb, _hj, _ht, _sub) in _det:
         stmts.append((
@@ -1185,7 +1221,14 @@ def post_transaksi_bayar(db, body):
     Dipakai halaman Detail Transaksi (dashboard) supaya pembayaran bisa diisi /
     diubah setelah transaksi dibuat. Kembalian selalu dihitung server:
     max(0, uangmuka+bayar-total); nilai kembalian dari client diabaikan.
-    Total & status transaksi tidak diubah di sini.
+
+    Basis kas (tanggal pembayaran):
+    - Jika uangmuka+bayar >= total dan status belum SELESAI -> transaksi lunas
+      sekarang: status -> SELESAI dan tglbayar = hari ini (tanggal pelunasan).
+    - Jika sudah SELESAI tapi tglbayar masih kosong -> isi tglbayar = hari ini
+      (fallback data lama / pelunasan tanpa catatan status).
+    - Jika pembayaran masih kurang -> status & tglbayar tidak diubah.
+    Total & status transaksi tidak diubah selain transisi ke SELESAi di atas.
     """
     notrans = str(body.get("notrans") or "").strip()
     if not notrans:
@@ -1196,18 +1239,32 @@ def post_transaksi_bayar(db, body):
     except ValueError as e:
         return _json({"error": f"uangmuka/bayar harus angka >= 0 ({e})"}, 400)
     row = db.fetchone(
-        "SELECT notrans,total FROM transaksi WHERE notrans=?", (notrans,))
+        "SELECT notrans,total,status,tglbayar FROM transaksi WHERE notrans=?",
+        (notrans,))
     if not row:
         return _json({"error": "transaksi tidak ditemukan"}, 404)
     total = float(row.get("total") or 0)
     kemb = max(0.0, um + by - total)
     kurang = max(0.0, total - um - by)
-    db.execute("UPDATE transaksi SET uangmuka=?,bayar=?,kembalian=? WHERE notrans=?",
-               (um, by, kemb, notrans))
-    db.execute(*log_stmt(f"Bayar {notrans}: UM {um} + Bayar {by} (total {total}, kembalian {kemb})"))
+    today = _today()
+    old_status = str(row.get("status") or "").strip().upper()
+    old_tglbayar = str(row.get("tglbayar") or "").strip()
+    lunas = (um + by) >= total
+    set_status = old_status
+    set_tglbayar = old_tglbayar
+    if lunas and old_status != "SELESAI":
+        set_status = "SELESAI"
+        set_tglbayar = today
+    elif old_status == "SELESAI" and not old_tglbayar:
+        set_tglbayar = today
+    db.execute(
+        "UPDATE transaksi SET uangmuka=?,bayar=?,kembalian=?,status=?,tglbayar=? WHERE notrans=?",
+        (um, by, kemb, set_status, set_tglbayar, notrans))
+    db.execute(*log_stmt(f"Bayar {notrans}: UM {um} + Bayar {by} (total {total}, kembalian {kemb}, status {old_status} -> {set_status}, tglbayar {set_tglbayar})"))
     db.commit()
     return _json({"ok": True, "notrans": notrans, "total": total, "uangmuka": um,
-                  "bayar": by, "kembalian": kemb, "kekurangan": kurang})
+                  "bayar": by, "kembalian": kemb, "kekurangan": kurang,
+                  "status": set_status, "tglbayar": set_tglbayar})
 
 
 def delete_transaksi(db, qs, body):

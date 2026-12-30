@@ -791,7 +791,7 @@ async function laporan(){
  const sumBul=(bulan||[]).reduce((a,x)=>a+(x.total||0),0);
  const sumHar=(d.per_hari||[]).reduce((a,x)=>a+(x.omzet||0),0);
  $('#page').innerHTML='<div class="card print-area"><h3>Laporan Keuangan</h3>'
- +'<p class="mut">Rumus: <b>Total = Penjualan Barang + Jasa Desain + Biaya Lain − Diskon</b>. Kolom Selisih harus Rp 0. Hanya penjualan (JUAL) yang dihitung — order tidak masuk omzet. Total omzet hanya menghitung transaksi <b>sudah dibayar / selesai</b>; produk <b>belum dibayar</b> tidak masuk omzet dan dilaporkan terpisah di seksi "Belum Dibayar".</p>'
+ +'<p class="mut">Rumus: <b>Total = Penjualan Barang + Jasa Desain + Biaya Lain − Diskon</b>. Kolom Selisih harus Rp 0. Hanya penjualan (JUAL) yang dihitung — order tidak masuk omzet. Total omzet hanya menghitung transaksi <b>sudah dibayar / selesai</b>; produk <b>belum dibayar</b> tidak masuk omzet dan dilaporkan terpisah di seksi "Belum Dibayar". Tanggal acuan laporan = <b>tanggal pembayaran (basis kas)</b>: order Desember yang dibayar Januari masuk omzet Januari.</p>'
  // --- Setting filter ---
  +'<h4 class="sec">Pengaturan laporan</h4><div class="g12">'
  +'<div class="field c3"><label>Dari tanggal</label><input type="date" id="lap_dari" value="'+esc(_lapF.dari||'')+'"></div>'
@@ -899,7 +899,10 @@ async function exportLaporanExcel(){
  const s1head=['Bulan','Transaksi','Penjualan Barang','Jasa Desain','Biaya Lain','Diskon','Total Keseluruhan','Selisih'];
   const s1kind=['txt','num','rp','rp','rp','rp','rpb','numb'];
  const s1rows=(d.per_bulan||[]).map(x=>[x.bulan,x.jml,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.selisih]);
- section('Keuangan Bulanan — Gabungan (semua produk + jasa)',s1head,s1kind,s1rows);
+ section('Keuangan Bulanan — Gabungan (semua produk + jasa, dasar: tanggal pembayaran)',s1head,s1kind,s1rows);
+ // 0) Catatan basis kas di atas halaman
+ rows.push('<Row ss:Height="22"><Cell ss:MergeAcross="8" ss:StyleID="Title"><Data ss:Type="String">Basis: omzet dihitung menurut TANGGAL PEMBAYARAN (basis kas) — order Desember yang dibayar Januari masuk omzet Januari. Transaksi belum dibayar TIDAK masuk omzet dan ada di seksi "Belum Dibayar".</Data></Cell></Row>');
+ rows.push('<Row/>');
  // 2) Bulanan per kelompok
  section('Bulanan per Kelompok (MMT/Xerox/Jasa/...)',['Bulan','Kode Kelompok','Nama Kelompok','Transaksi','Penjualan Barang','Jasa','Biaya Lain','Diskon','Total','Selisih'],['txt','txt','txt','num','rp','rp','rp','rp','rpb','numb'],
   (d.per_kel_bulanan||[]).map(x=>[x.bulan,x.kodekelompok,x.namakelompok,x.jmltrx,x.penjualan_barang,x.jasa,x.biaya_lain,x.diskon,x.total,x.penjualan_barang-(x.total-(x.jasa+x.biaya_lain-x.diskon))]));
